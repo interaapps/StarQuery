@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import { createClient, type ClickHouseClient } from '@clickhouse/client'
 import type http from 'node:http'
 import type https from 'node:https'
@@ -139,10 +140,7 @@ export class ClickHouseSqlAdapter extends QueryOnlySqlAdapter {
       nullable: /^Nullable\(/.test(String(row.type)),
       defaultValue: row.defaultExpression ?? null,
       autoIncrement: false,
-      primaryKey:
-        row.isInPrimaryKey === 1 ||
-        row.isInPrimaryKey === '1' ||
-        String(row.isInPrimaryKey ?? '') === 'true',
+      primaryKey: row.isInPrimaryKey === 1 || row.isInPrimaryKey === '1' || String(row.isInPrimaryKey ?? '') === 'true',
     }))
 
     return {
@@ -166,7 +164,7 @@ export class ClickHouseSqlAdapter extends QueryOnlySqlAdapter {
     const sortBy =
       input.sortBy && details.columns.find((column) => column.name === input.sortBy)
         ? input.sortBy
-        : details.primaryKeys[0] ?? details.columns[0]?.name
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const quotedTableName = this.quoteIdentifier(input.table)
@@ -195,13 +193,25 @@ export class ClickHouseSqlAdapter extends QueryOnlySqlAdapter {
     }
   }
 
-  async execute(sqlText: string): Promise<QueryResult> {
+  private activeId?: string
+  async cancelQuery() {
+    if (this.activeId)
+      await this.client.command({
+        query: 'KILL QUERY WHERE query_id = {id:String} SYNC',
+        query_params: { id: this.activeId },
+      })
+  }
+  async execute(sqlText: string, params: unknown[] = []): Promise<QueryResult> {
+    this.activeId = randomUUID()
+    const query_params = Object.fromEntries(params.map((v, i) => ['sq' + (i + 1), v]))
+    const options = { query: sqlText, query_params, query_id: this.activeId }
     if (isSelectLikeStatement(sqlText)) {
-      const rows = await this.queryRows<Record<string, unknown>>(sqlText)
+      const response = await this.client.query({ ...options, format: 'JSONEachRow' })
+      const rows = await response.json<Record<string, unknown>>()
       return createSelectResultFromRows(rows)
     }
 
-    await this.client.command({ query: sqlText })
+    await this.client.command(options)
     return {
       type: 'RESULT',
       result: {
@@ -228,8 +238,7 @@ export class ClickHouseSqlAdapter extends QueryOnlySqlAdapter {
     })
 
     const definitions = normalized.map((column) => {
-      const nextType =
-        column.nullable && !/^Nullable\(/i.test(column.type) ? `Nullable(${column.type})` : column.type
+      const nextType = column.nullable && !/^Nullable\(/i.test(column.type) ? `Nullable(${column.type})` : column.type
       const parts = [this.quoteIdentifier(column.name), nextType]
 
       if (column.defaultValue) {

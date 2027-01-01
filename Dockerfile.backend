@@ -11,11 +11,13 @@ ENV VITE_LOCKED_SERVER_NAME=$VITE_LOCKED_SERVER_NAME
 
 COPY .npmrc .npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/ ./patches/
 COPY packages/frontend/package.json packages/frontend/package.json
 
 RUN pnpm install --filter frontend... --frozen-lockfile
 
 COPY packages/frontend packages/frontend
+COPY packages/types packages/types
 
 WORKDIR /app/packages/frontend
 
@@ -32,6 +34,7 @@ RUN apt-get update \
 
 COPY .npmrc .npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/ ./patches/
 COPY packages/backend/package.json packages/backend/package.json
 
 RUN pnpm install --filter backend... --frozen-lockfile --prod
@@ -44,7 +47,9 @@ COPY --from=backend-deps /app/node_modules ./node_modules
 COPY --from=backend-deps /app/package.json ./package.json
 COPY --from=backend-deps /app/pnpm-lock.yaml ./pnpm-lock.yaml
 COPY --from=backend-deps /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY packages/backend packages/backend
+COPY packages/backend/package.json packages/backend/tsconfig.json packages/backend/
+COPY packages/backend/src packages/backend/src
+COPY packages/types packages/types
 COPY --from=frontend-build /app/packages/frontend/dist /app/packages/frontend/dist
 
 RUN mkdir -p /var/lib/starquery

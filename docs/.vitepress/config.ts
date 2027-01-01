@@ -18,17 +18,40 @@ export default defineConfig({
     siteTitle: 'StarQuery',
     nav: [
       { text: 'Guide', link: '/guide/getting-started' },
-      { text: 'Host it on your Server', link: '/deploy/hosted' },
-      { text: 'Configuration', link: '/reference/configuration' },
+      { text: 'Self-hosting', link: '/deploy/hosted' },
+      { text: 'Reference', link: '/reference/configuration' },
     ],
     sidebar: {
       '/guide/': [
         {
-          text: 'Guide',
+          text: 'Essentials',
           items: [
             { text: 'Getting Started', link: '/guide/getting-started' },
             { text: 'Runtime Modes', link: '/guide/runtime-modes' },
+            { text: 'Workspace', link: '/guide/workspace' },
             { text: 'Datasources', link: '/guide/datasources' },
+          ],
+        },
+        {
+          text: 'SQL and data',
+          items: [
+            { text: 'SQL editor', link: '/guide/sql-editor' },
+            { text: 'Tables and results', link: '/guide/tables-and-results' },
+            { text: 'Database tools', link: '/guide/database-tools' },
+            { text: 'Imports and exports', link: '/reference/exports' },
+          ],
+        },
+        {
+          text: 'Interfaces and automation',
+          items: [
+            { text: 'Interfaces', link: '/guide/interfaces' },
+            { text: 'Workflows', link: '/guide/workflows' },
+            { text: 'MCP and the desktop agent', link: '/guide/mcp' },
+          ],
+        },
+        {
+          text: 'Run StarQuery',
+          items: [
             { text: 'Electron Desktop', link: '/guide/electron' },
             { text: 'Development', link: '/guide/development' },
           ],
@@ -40,6 +63,7 @@ export default defineConfig({
           items: [
             { text: 'Hosted', link: '/deploy/hosted' },
             { text: 'Docker', link: '/deploy/docker' },
+            { text: 'Initial config generator', link: '/deploy/initial-config' },
             { text: 'OpenID Connect (OIDC)', link: '/deploy/oidc' },
             { text: 'Hosted Configuration', link: '/deploy/hosted-configuration' },
           ],
@@ -51,7 +75,7 @@ export default defineConfig({
           items: [
             { text: 'Configuration', link: '/reference/configuration' },
             { text: 'Permissions', link: '/reference/permissions' },
-            { text: 'Exports', link: '/reference/exports' },
+            { text: 'Imports and exports', link: '/reference/exports' },
           ],
         },
       ],

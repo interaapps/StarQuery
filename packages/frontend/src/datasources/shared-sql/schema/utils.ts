@@ -1,20 +1,12 @@
 import type { SQLTableColumn, SQLEditTableColumnDraft } from '@/types/sql'
-import type { TableColumnDraft } from '@/types/table-schema'
+import { parseColumns, type TableColumnDraft } from '@/types/table-schema'
 import type { SqlDataSourceType } from '@/datasources/shared-sql/dialect-types'
 import { quoteSqlIdentifier } from '@/datasources/shared-sql/dialect'
 
-export function parseColumns(value: string) {
-  return value
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-}
+export { parseColumns }
 
 export function parseColumnList(value: unknown) {
-  return String(value ?? '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
+  return parseColumns(String(value ?? ''))
 }
 
 export function normalizeName(value: string) {

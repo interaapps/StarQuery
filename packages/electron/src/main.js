@@ -1,6 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { attachAgent } from './agent/desktop.mts';
 import started from 'electron-squirrel-startup';
 import { startBackendServer } from '../../backend/src/server.ts';
 
@@ -31,6 +34,8 @@ const getDesktopConfigPath = () => path.join(app.getPath('userData'), 'starquery
 const getLocalMetaStorePath = () => path.join(app.getPath('userData'), 'backend', 'starquery-meta.sqlite');
 
 let localBackend = null;
+const desktopToken = randomBytes(32).toString('hex');
+let resetAgent;
 let isQuitting = false;
 
 const readDesktopConfig = () => {
@@ -62,6 +67,7 @@ const getWindowIconPath = () =>
 const hasRunningLocalBackend = () => Boolean(localBackend?.server?.listening);
 
 const startLocalBackend = async () => {
+  if (isQuitting) return null;
   if (hasRunningLocalBackend()) {
     return localBackend;
   }
@@ -80,7 +86,9 @@ const startLocalBackend = async () => {
     host: '127.0.0.1',
     port: 0,
     serverName: 'Local Computer',
+    desktopToken,
     mode: 'local',
+    corsAllowedOrigins: [MAIN_WINDOW_VITE_DEV_SERVER_URL || 'file://'],
     metaStore: {
       driver: 'sqlite',
       sqlitePath: getLocalMetaStorePath(),
@@ -110,6 +118,27 @@ const createWindow = async () => {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default'
   });
 
+  const entry = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`);
+  const trusted = (frame) => {
+    if (!frame || mainWindow.isDestroyed() || frame !== mainWindow.webContents.mainFrame || !URL.canParse(frame.url)) return false;
+    const url = new URL(frame.url);
+    return MAIN_WINDOW_VITE_DEV_SERVER_URL
+      ? url.origin === new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
+      : url.href.split('#')[0] === pathToFileURL(entry).href;
+  };
+  resetAgent = attachAgent(mainWindow, trusted);
+  // Only the app's own renderer can reach the unauthenticated local workspace.
+  mainWindow.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = details.requestHeaders;
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'x-starquery-desktop') delete headers[key];
+    }
+    if (localBackend && details.url.startsWith(localBackend.url + '/api/') && trusted(details.frame)) {
+      headers['X-StarQuery-Desktop'] = desktopToken;
+    }
+    callback({ requestHeaders: headers });
+  });
+
   mainWindow.webContents.on("did-finish-load", () => {
     const electronClasses = ['electron'];
     if (process.platform === 'darwin') {
@@ -125,7 +154,7 @@ const createWindow = async () => {
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     await mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
   } else {
-    await mainWindow.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`));
+    await mainWindow.loadFile(entry);
   }
 
   // Open the DevTools.
@@ -184,6 +213,7 @@ app.on('before-quit', (event) => {
   }
 
   isQuitting = true;
+  resetAgent?.();
   event.preventDefault();
 
   Promise.resolve(localBackend?.close())

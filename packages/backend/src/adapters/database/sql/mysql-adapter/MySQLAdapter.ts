@@ -1,7 +1,8 @@
+import { requireSingleRow, tableEditKeys, TableEditConflict } from '../shared/table-edits.ts'
 import net from 'node:net'
 import mysql from 'mysql2/promise'
 import { escapeId } from 'mysql2'
-import type { ResultSetHeader, RowDataPacket } from 'mysql2'
+import type { ResultSetHeader, RowDataPacket, Connection, FieldPacket } from 'mysql2'
 import {
   DefaultSQLAdapter,
   type QueryResult,
@@ -75,16 +76,6 @@ export class MySQLAdapter extends DefaultSQLAdapter {
     }
   }
 
-  private async normalizePrimaryKeys(table: string, requestedKeys?: string[]) {
-    if (requestedKeys?.length) {
-      requestedKeys.forEach((key) => assertIdentifier(key))
-      return requestedKeys
-    }
-
-    const details = await this.getTableDetails(table)
-    return details.primaryKeys.length ? details.primaryKeys : details.columns.map((column) => column.name)
-  }
-
   async connect() {
     const transport = this.options.transport
     const connectHost = transport?.connectHost ?? this.options.host
@@ -98,6 +89,9 @@ export class MySQLAdapter extends DefaultSQLAdapter {
       user: this.options.user,
       password: this.options.password,
       database: this.options.database,
+      supportBigNumbers: true,
+      bigNumberStrings: true,
+      dateStrings: true,
       ...(useCustomStream
         ? {
             stream: net.connect({
@@ -185,14 +179,15 @@ export class MySQLAdapter extends DefaultSQLAdapter {
     const page = Math.max(input.page, 1)
     const pageSize = Math.max(input.pageSize, 1)
     const details = await this.getTableDetails(input.table)
-    const sortBy = input.sortBy && details.columns.find((column) => column.name === input.sortBy) ? input.sortBy : details.primaryKeys[0] ?? details.columns[0]?.name
+    const sortBy =
+      input.sortBy && details.columns.find((column) => column.name === input.sortBy)
+        ? input.sortBy
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const fromSql = `FROM ${this.quoteIdentifier(input.table)}${whereClause ? ` WHERE ${whereClause}` : ''}`
 
-    const [countRows] = await this.connection.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total ${fromSql}`,
-    )
+    const [countRows] = await this.connection.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${fromSql}`)
 
     const [rows] = await this.connection.query<RowDataPacket[]>(
       `
@@ -216,8 +211,49 @@ export class MySQLAdapter extends DefaultSQLAdapter {
     }
   }
 
+  async cancelQuery() {
+    const thread = this.connection.threadId
+    if (!Number.isSafeInteger(thread)) throw new Error('Missing connection ID')
+    const control = new MySQLAdapter(this.options)
+    try {
+      await control.connect()
+      await control.connection.query('KILL QUERY ' + thread)
+    } finally {
+      await control.close().catch(() => undefined)
+    }
+  }
+  async streamRows(
+    sql: string,
+    params: unknown[],
+    consume: (row: Record<string, unknown>) => void,
+  ): Promise<QueryResult> {
+    // The callback API exposes the row stream on the same connection as the promise wrapper.
+    const raw = (this.connection as mysql.Connection & { connection?: Connection }).connection
+    if (!raw) return this.execute(sql, params)
+    return new Promise((resolve, reject) => {
+      let columns: string[] | undefined
+      let header: ResultSetHeader | undefined
+      const query = params.length ? raw.execute(sql, params as never[]) : raw.query(sql)
+      query.on('fields', (fields: FieldPacket[]) => {
+        columns = fields?.map((f) => f.name)
+      })
+      query.on('result', (row: RowDataPacket | ResultSetHeader) => {
+        if (columns) consume(row as RowDataPacket)
+        else header = row as ResultSetHeader
+      })
+      query.once('error', reject)
+      query.once('end', () => {
+        if (columns) resolve({ type: 'SELECT', columns, rows: [] })
+        else if (header)
+          resolve({ type: 'RESULT', result: { affectedRows: header.affectedRows, insertId: header.insertId } })
+        else reject(new Error('Missing MySQL result metadata'))
+      })
+    })
+  }
   async execute(sqlText: string, params?: unknown[]): Promise<QueryResult> {
-    const [result, fields] = await this.connection.query(sqlText, params)
+    const [result, fields] = params?.length
+      ? await this.connection.execute(sqlText, params as never[])
+      : await this.connection.query(sqlText)
 
     if (Array.isArray(result)) {
       return {
@@ -274,11 +310,7 @@ export class MySQLAdapter extends DefaultSQLAdapter {
     })
 
     const definitions = normalizedColumns.map((column) => {
-      const parts = [
-        this.quoteIdentifier(column.name),
-        column.type,
-        column.nullable ? 'NULL' : 'NOT NULL',
-      ]
+      const parts = [this.quoteIdentifier(column.name), column.type, column.nullable ? 'NULL' : 'NOT NULL']
 
       if (column.defaultValue) {
         parts.push(`DEFAULT ${column.defaultValue}`)
@@ -313,8 +345,25 @@ export class MySQLAdapter extends DefaultSQLAdapter {
     const deletedRows = input.deletedRows ?? []
     const details = await this.getTableDetails(input.table)
     const writableColumns = details.columns.map((column) => column.name)
-    const keyColumns = await this.normalizePrimaryKeys(input.table, input.primaryKeys)
+    const keyColumns = tableEditKeys(details, input)
 
+    if (insertedRows.length + updatedRows.length + deletedRows.length > 1) {
+      // BEGIN succeeds on non-transactional engines too, but ROLLBACK cannot undo their writes.
+      const [engines] = await this.connection.query<RowDataPacket[]>(
+        `SELECT e.TRANSACTIONS AS supported
+         FROM information_schema.tables t JOIN information_schema.engines e ON e.ENGINE = t.ENGINE
+         WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = ?`,
+        [input.table],
+      )
+      if (engines[0]?.supported !== 'YES') {
+        throw new TableEditConflict('Saving multiple rows requires a transactional table engine.')
+      }
+    }
+
+    const write = async (sql: string, values: unknown[] = []) => {
+      const [result] = await this.connection.query<ResultSetHeader>(sql, values)
+      requireSingleRow(result.affectedRows)
+    }
     await this.connection.beginTransaction()
 
     try {
@@ -322,12 +371,12 @@ export class MySQLAdapter extends DefaultSQLAdapter {
         const keys = writableColumns.filter((column) => row[column] !== undefined)
 
         if (!keys.length) {
-          await this.connection.query(`INSERT INTO ${this.quoteIdentifier(input.table)} () VALUES ()`)
+          await write(`INSERT INTO ${this.quoteIdentifier(input.table)} () VALUES ()`)
           continue
         }
 
         const placeholders = keys.map(() => '?').join(', ')
-        await this.connection.query(
+        await write(
           `INSERT INTO ${this.quoteIdentifier(input.table)} (${keys.map((key) => this.quoteIdentifier(key)).join(', ')}) VALUES (${placeholders})`,
           keys.map((key) => row[key]),
         )
@@ -340,18 +389,15 @@ export class MySQLAdapter extends DefaultSQLAdapter {
         const where = this.buildWhereClause(row.original, keyColumns)
         const setClause = changeKeys.map((key) => `${this.quoteIdentifier(key)} = ?`).join(', ')
 
-        await this.connection.query(
-          `UPDATE ${this.quoteIdentifier(input.table)} SET ${setClause} WHERE ${where.sql}`,
-          [...changeKeys.map((key) => row.changes[key]), ...where.params],
-        )
+        await write(`UPDATE ${this.quoteIdentifier(input.table)} SET ${setClause} WHERE ${where.sql}`, [
+          ...changeKeys.map((key) => row.changes[key]),
+          ...where.params,
+        ])
       }
 
       for (const row of deletedRows) {
         const where = this.buildWhereClause(row, keyColumns)
-        await this.connection.query(
-          `DELETE FROM ${this.quoteIdentifier(input.table)} WHERE ${where.sql}`,
-          where.params,
-        )
+        await write(`DELETE FROM ${this.quoteIdentifier(input.table)} WHERE ${where.sql}`, where.params)
       }
 
       await this.connection.commit()

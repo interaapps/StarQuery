@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useMobileLayout } from '@/composables/useMobileLayout'
 import Button from 'primevue/button'
 import TabStrip from '@/components/common/TabStrip.vue'
-import type { WorkspaceTab } from '@/types/tabs'
+import { isSqlQueryTab, type WorkspaceTab } from '@/types/tabs'
 import { useAuthStore } from '@/stores/auth-store.ts'
 import { adminPermissionTargets } from '@/services/permissions.ts'
 import Popover from 'primevue/popover'
@@ -11,6 +12,12 @@ import { useToast } from 'primevue/usetoast'
 import router from '@/router'
 import { useWorkspaceStore } from '@/stores/workspace-store.ts'
 
+import { useTabsStore } from '@/stores/tabs-store'
+import { useAgentStore } from '@/stores/agent-store'
+import { environment } from '@/services/production'
+const agent = useAgentStore()
+const { mobile, explorer, browsing } = useMobileLayout()
+const tabsStore = useTabsStore()
 const currentTab = defineModel<number>('currentTab', { required: true })
 
 const workspaceStore = useWorkspaceStore()
@@ -29,7 +36,12 @@ const emit = defineEmits<{
 const toast = useToast()
 
 function getTabIcon(tab: WorkspaceTab) {
+  if (isSqlQueryTab(tab) && (tab.data.savedSql?.kind ?? tab.data.draftKind) === 'view')
+    return 'table-alias'
   return {
+    'agent.chat': 'sparkles',
+    interface: 'layout-dashboard',
+    'database.sql.schema': 'schema',
     'database.sql.query': 'file-type-sql',
     'database.sql.table': 'table',
     'datasource.query': 'terminal-2',
@@ -42,8 +54,11 @@ const tabItems = computed(() =>
   props.tabs.map((tab) => ({
     id: tab.id,
     label: tab.name,
+    pinned: tab.pinned,
     icon: getTabIcon(tab),
     dirty: tab.dirty,
+    environment: environment(tab.data),
+    secondary: !mobile.value && tabsStore.partner?.id === tab.id,
   })),
 )
 
@@ -89,33 +104,68 @@ const logout = async () => {
 </script>
 
 <template>
-  <div class="app-border flex min-w-0" :class="props.tabs.length ? 'border-b' : ''">
+  <div class="workspace-tabs app-border flex min-w-0" :class="props.tabs.length ? 'border-b' : ''">
+    <template v-if="mobile">
+      <Button
+        v-if="tabs.length"
+        text
+        :severity="explorer ? 'primary' : 'secondary'"
+        :icon="explorer ? 'ti ti-arrow-left' : 'ti ti-layout-sidebar'"
+        :aria-label="explorer ? 'Back to tab' : 'Open explorer'"
+        :aria-expanded="explorer"
+        @click="browsing = !explorer"
+      />
+      <div v-else class="flex items-center gap-2 pl-3 font-semibold">
+        <img src="@/assets/logo.svg" alt="" class="size-8" />StarQuery
+      </div>
+    </template>
     <TabStrip
       v-model:current-tab="currentTab"
       :tabs="tabItems"
       root-class="flex-1"
+      workspace
+      @pin="tabsStore.pin"
+      @move="tabsStore.move"
+      :split-enabled="!mobile && tabs.length > 1"
+      @split="tabsStore.toggleSplit($event)"
       @close="emit('close', $event)"
       @close-others="emit('closeOthers', $event)"
       @close-tabs-to-right="emit('closeTabsToRight', $event)"
     />
     <div
-      class="flex justify-end items-center px-1 -space-x-1 opacity-30 hover:opacity-100 transition-all"
+      v-if="agent.available || tabs.length > 1 || authStore.status.enabled"
+      class="region-no-drag flex justify-end items-center px-1 gap-0.5 shrink-0"
     >
-      <!-- TODO Settings -->
       <Button
-        class="opacity-0 region-drag cursor-default"
-        icon="ti ti-settings"
-        severity="secondary"
-        rounded
-        text
+        v-if="agent.available"
         size="small"
+        class="h-7 px-2 py-0"
+        icon="ti ti-sparkles"
+        label="Agent"
+        aria-label="Open agent"
+        text
+        :severity="agent.sidebar || agent.anyRunning || agent.inTab ? 'primary' : 'secondary'"
+        v-tooltip.bottom="'Open agent in full width'"
+        @click="agent.show(true)"
       />
-
+      <Button
+        v-if="!mobile && tabs.length > 1"
+        size="small"
+        class="size-7 p-0"
+        text
+        :severity="tabsStore.partner ? 'primary' : 'secondary'"
+        :icon="tabsStore.partner ? 'ti ti-layout-distribute-vertical' : 'ti ti-layout-columns'"
+        :aria-label="tabsStore.partner ? 'Close split view' : 'Split view'"
+        v-tooltip.bottom="tabsStore.partner ? 'Close split view' : 'Split view'"
+        @click="tabsStore.toggleSplit()"
+      />
       <template v-if="authStore.status.enabled">
         <Button
           v-if="authStore.currentUser"
+          class="size-7 p-0"
           v-tooltip="authButtonTooltip || undefined"
-          :icon="`ti ${authStore.currentUser ? 'ti-user' : 'ti-lock'}`"
+          icon="ti ti-user"
+          aria-label="Account"
           severity="secondary"
           rounded
           text
@@ -127,7 +177,7 @@ const logout = async () => {
           v-else
           label="Login"
           size="small"
-          class="p-0.5 px-2"
+          class="h-7 px-2 py-0"
           as="router-link"
           :to="{ name: authStore.requiresOnboarding ? 'onboarding' : 'login' }"
         />

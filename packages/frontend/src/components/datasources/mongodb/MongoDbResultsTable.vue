@@ -15,6 +15,7 @@ const props = withDefaults(
   defineProps<{
     result: MongoDbQueryResult | null
     loading?: boolean
+    canEdit?: boolean
   }>(),
   {
     loading: false,
@@ -22,10 +23,10 @@ const props = withDefaults(
 )
 
 const columns = defineModel<SQLTableColumn[]>('columns', {
-  default: [],
+  default: () => [],
 })
 const rows = defineModel<SQLTableRowDraft[]>('rows', {
-  default: [],
+  default: () => [],
 })
 const focusedRowIndex = defineModel<number | null>('focusedRowIndex', {
   default: null,
@@ -70,10 +71,12 @@ defineExpose({
     return nextIndex
   },
   duplicateSelectedRows: () => {
-    const selectedRows =
-      (extendedDataTable.value?.getSelectedRowIndexes?.() ?? [])
-        .map((index: number) => rows.value[index])
-        .filter((row: SQLTableRowDraft | undefined): row is SQLTableRowDraft => !!row && row.state !== 'deleted')
+    const selectedRows = (extendedDataTable.value?.getSelectedRowIndexes?.() ?? [])
+      .map((index: number) => rows.value[index])
+      .filter(
+        (row: SQLTableRowDraft | undefined): row is SQLTableRowDraft =>
+          !!row && row.state !== 'deleted',
+      )
 
     if (!selectedRows.length) {
       return null
@@ -101,7 +104,7 @@ defineExpose({
       .filter((row: SQLTableRowDraft | undefined): row is SQLTableRowDraft => !!row)
   },
   getFocusedRow: () =>
-    typeof focusedRowIndex.value === 'number' ? rows.value[focusedRowIndex.value] ?? null : null,
+    typeof focusedRowIndex.value === 'number' ? (rows.value[focusedRowIndex.value] ?? null) : null,
   focusRow: (rowIndex: number, columnIndex = 0) => {
     extendedDataTable.value?.focusRow?.(rowIndex, columnIndex)
   },
@@ -123,7 +126,7 @@ defineExpose({
       v-model:columns="columns"
       v-model:rows="rows"
       v-model:focused-row-index="focusedRowIndex"
-      :can-edit="true"
+      :can-edit="canEdit"
       class="h-full"
     />
 

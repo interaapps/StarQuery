@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { loadAppConfig } from '../config/app-config.ts'
 import type { AppContext } from '../app-context.ts'
 import type { AuthenticatedRequest } from './request.ts'
 import { authenticateRequest } from './middleware.ts'
@@ -8,31 +9,7 @@ import { hashAuthToken } from './tokens.ts'
 function createContext(overrides: Partial<AppContext['config']> = {}, metaStoreOverrides: Partial<AppContext['metaStore']> = {}) {
   return {
     config: {
-      port: 3000,
-      host: '127.0.0.1',
-      publicUrl: undefined,
-      serverName: 'Hosted Server',
-      mode: 'hosted',
-      requestBodyLimit: '10mb',
-      auth: {
-        enabled: true,
-        sessionTtlHours: 720,
-        apiKeyTtlDays: 365,
-        rateLimitWindowMs: 600000,
-        rateLimitMaxAttempts: 10,
-        oidcStateTtlMinutes: 15,
-      },
-      metaStore: {
-        driver: 'sqlite',
-        sqlitePath: '/tmp/test.sqlite',
-        mysql: {
-          host: '127.0.0.1',
-          port: 3306,
-          user: 'starquery',
-          password: 'starquery',
-          database: 'starquery',
-        },
-      },
+      ...loadAppConfig({}),
       ...overrides,
     },
     metaStore: {
@@ -53,17 +30,7 @@ function createRequest(token?: string) {
 }
 
 test('authenticateRequest grants full local access when auth is disabled', async () => {
-  const context = createContext({
-    mode: 'local',
-    auth: {
-      enabled: false,
-      sessionTtlHours: 720,
-      apiKeyTtlDays: 365,
-      rateLimitWindowMs: 600000,
-      rateLimitMaxAttempts: 10,
-      oidcStateTtlMinutes: 15,
-    },
-  })
+  const context = createContext(loadAppConfig({ STARQUERY_MODE: 'local' }))
   const req = createRequest()
 
   const auth = await authenticateRequest(context, req)
@@ -72,7 +39,7 @@ test('authenticateRequest grants full local access when auth is disabled', async
   assert.deepEqual(auth.permissions, ['*'])
 })
 
-test('authenticateRequest rejects expired tokens and deletes them', async () => {
+async function assertRejectedExpiry(expiresAt: string) {
   const deletions: string[] = []
   const rawToken = 'expired-token'
   const context = createContext(
@@ -88,7 +55,7 @@ test('authenticateRequest rejects expired tokens and deletes them', async () => 
               tokenPrefix: 'expired',
               tokenHash,
               storage: 'local',
-              expiresAt: '2000-01-01T00:00:00.000Z',
+              expiresAt,
               lastUsedAt: null,
               createdAt: '2000-01-01T00:00:00.000Z',
             }
@@ -104,4 +71,9 @@ test('authenticateRequest rejects expired tokens and deletes them', async () => 
 
   assert.equal(auth.kind, 'anonymous')
   assert.deepEqual(deletions, ['token-1'])
+}
+
+test('expired and malformed token dates fail closed', async () => {
+  await assertRejectedExpiry('2000-01-01T00:00:00.000Z')
+  await assertRejectedExpiry('invalid date')
 })

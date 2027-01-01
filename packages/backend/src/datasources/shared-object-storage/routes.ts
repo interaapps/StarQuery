@@ -1,5 +1,6 @@
 import type { Express } from 'express'
 import bodyParser from 'body-parser'
+import { requestLimitBytes } from '../../config/app-config.ts'
 import type { AppContext } from '../../app-context.ts'
 import type { AuthenticatedRequest } from '../../auth/request.ts'
 import { requirePermission } from '../../auth/middleware.ts'
@@ -20,6 +21,33 @@ function getUploadContentType(req: { header(name: string): string | undefined })
 }
 
 export function registerObjectStorageSourceRoutes(app: Express, context: AppContext) {
+  app.post('/api/projects/:projectId/sources/:sourceId/resources/versions', async (req, res) => {
+    const source = await requireSource(context, req.params.projectId, req.params.sourceId, res)
+    if (!source) return
+    const restore = req.body?.action === 'restore'
+    const targets = restore ? dataSourceWritePermissionTargets : dataSourceReadPermissionTargets
+    if (!requirePermission(req, res, targets(source.projectId, source.id))) return
+    const { path, versionId } = req.body ?? {}
+    if (
+      !['s3', 'minio'].includes(source.type) ||
+      typeof path !== 'string' ||
+      (restore && (typeof versionId !== 'string' || !versionId))
+    ) {
+      res.status(400).json({ error: 'Invalid object or version' })
+      return
+    }
+    const resolved = await resolveDataSourceRuntime(source, context)
+    const adapter = new S3ResourceAdapter(resolved.config as never)
+    try {
+      await adapter.connect()
+      res.json(restore ? await adapter.restore(path, versionId) : await adapter.versions(path))
+    } catch (error) {
+      sendSourceError(res, error, 'Unable to access object versions')
+    } finally {
+      await adapter.close().catch(() => undefined)
+      await resolved.cleanup().catch(() => undefined)
+    }
+  })
   app.get('/api/projects/:projectId/sources/:sourceId/resources/download', async (req, res) => {
     const authReq = req as AuthenticatedRequest
     const source = await requireSource(context, req.params.projectId, req.params.sourceId, res)
@@ -30,9 +58,7 @@ export function registerObjectStorageSourceRoutes(app: Express, context: AppCont
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceReadPermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceReadPermissionTargets(source.projectId, source.id))) {
       return
     }
 
@@ -57,7 +83,16 @@ export function registerObjectStorageSourceRoutes(app: Express, context: AppCont
 
     try {
       await adapter.connect()
-      const download = await adapter.downloadObject(resourcePath)
+      const download = await adapter.downloadObject(
+        resourcePath,
+        typeof req.query.versionId === 'string' ? req.query.versionId : undefined,
+      )
+      if (req.query.preview === 'true' && (download.size === null || download.size > 8 * 1024 * 1024)) {
+        download.stream.destroy()
+        await release()
+        res.status(413).json({ error: 'Preview too large' })
+        return
+      }
       res.setHeader('Content-Type', download.contentType)
       res.setHeader(
         'Content-Disposition',
@@ -75,6 +110,7 @@ export function registerObjectStorageSourceRoutes(app: Express, context: AppCont
 
         res.destroy(error as Error)
       })
+      res.once('close', () => download.stream.destroy())
       download.stream.pipe(res)
     } catch (error) {
       sendSourceError(res, error, 'The object could not be downloaded')
@@ -92,7 +128,7 @@ export function registerObjectStorageSourceRoutes(app: Express, context: AppCont
     '/api/projects/:projectId/sources/:sourceId/resources/object',
     bodyParser.raw({
       type: () => true,
-      limit: context.config.requestBodyLimit,
+      limit: requestLimitBytes(context.config.requestBodyLimit),
     }),
     async (req, res) => {
       const authReq = req as AuthenticatedRequest

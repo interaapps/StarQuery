@@ -1,198 +1,55 @@
 # OpenID Connect (OIDC)
 
-StarQuery supports optional OpenID Connect login in hosted mode.
+Hosted StarQuery can use an OpenID provider for sign-in. StarQuery users, roles and [permission patterns](/reference/permissions) determine which workspaces and datasources each account can use.
 
-This page explains:
+## Configure the provider
 
-- how the OIDC login flow works
-- what StarQuery uses OIDC for
-- how authorization works after login
-- how to keep unauthorized users out
+1. Set up a [known administrator](/deploy/hosted-configuration#choose-how-to-provision-accounts) before enabling sign-in through the provider.
+2. Register the callback URL on the provider. For `https://starquery.example.com` the exact URL is `https://starquery.example.com/api/auth/openid/callback`.
+3. Restrict the application to the people or groups who should be able to sign in. Configure the ID token to include `sub`, `email` and the boolean claim `email_verified: true` for new accounts and links.
+4. Set the following backend environment variables and restart StarQuery. Replace the example domains and client ID. Supply `STARQUERY_AUTH_OPENID_CLIENT_SECRET` through your deployment's secret configuration if the provider requires it.
 
-## What OIDC Does In StarQuery
-
-OIDC in StarQuery is used for identity and sign-in.
-
-It answers:
-
-- who is this user?
-- has this user successfully authenticated with the configured identity provider?
-
-OIDC does not automatically decide what the user is allowed to do inside StarQuery. Access inside StarQuery is still controlled by StarQuery users, roles, and permission patterns.
-
-## Availability
-
-OIDC is only available in hosted mode.
-
-Set these environment variables to enable it:
-
-- `STARQUERY_AUTH_OPENID_ISSUER`
-- `STARQUERY_AUTH_OPENID_CLIENT_ID`
-- `STARQUERY_AUTH_OPENID_CLIENT_SECRET` if your provider requires one
-- `STARQUERY_AUTH_OPENID_SCOPES` if you want to override the default scopes
-
-The default scopes are:
-
-```text
-openid profile email
+```dotenv
+STARQUERY_PUBLIC_URL=https://starquery.example.com
+STARQUERY_AUTH_OPENID_ISSUER=https://identity.example.com
+STARQUERY_AUTH_OPENID_CLIENT_ID=starquery
+STARQUERY_AUTH_OPENID_SCOPES="openid profile email"
 ```
 
-See also:
-
-- [Hosted Configuration](/deploy/hosted-configuration)
-- [Configuration Reference](/reference/configuration)
+The issuer and client ID enable the integration. The scopes shown are the defaults. When using a reverse proxy, set `STARQUERY_PUBLIC_URL` to the external StarQuery URL so the generated callback matches the registered URL.
 
 ## Login Flow
 
-When a user starts an OpenID login:
+Choose **Continue with OpenID** on the hosted sign-in page. StarQuery discovers the issuer configuration, creates state, nonce and PKCE values, and redirects the browser to the provider. On return it checks the state and exchanges the authorization code for tokens. It uses the ID token claims to resolve the StarQuery user, creates a session and redirects to the app.
 
-1. StarQuery discovers the provider configuration from the configured issuer.
-2. StarQuery creates an authorization request with:
-   - `state`
-   - `nonce`
-   - PKCE values
-3. The user is redirected to the identity provider.
-4. After the provider authenticates the user, the browser returns to StarQuery's callback URL.
-5. StarQuery validates the callback state and exchanges the authorization code for tokens.
-6. StarQuery reads identity claims from the returned token set.
-7. StarQuery creates a StarQuery session token and redirects the browser back to the app.
-
-StarQuery expects the OpenID response to include at least:
-
-- `sub`
-- `email`
-
-If either claim is missing, login is rejected.
+The return URL must stay on the same origin as the StarQuery server. The state expires after 15 minutes by default. Change `STARQUERY_AUTH_OIDC_STATE_TTL_MINUTES` to adjust the window.
 
 ## How User Matching Works
 
-After a successful OpenID callback, StarQuery tries to match the user in this order:
+Each login requires a non-empty subject (`sub`) and email. StarQuery checks the subject first.
 
-1. existing user by OpenID subject
-2. existing user by email
-3. otherwise create a new StarQuery user
+| Incoming identity | Outcome |
+| --- | --- |
+| Exact, case-sensitive subject already linked to an enabled account | Continue with that account. The email does not need to be verified again. |
+| New subject without boolean `email_verified: true` | Reject the login. A string such as `"true"` does not qualify. |
+| New subject with verified email matching an enabled, unlinked account | Link the subject to the existing account using the normalized email. Existing roles and permissions remain in effect. |
+| New subject with verified email and no matching account | Create an OpenID user without direct permissions or administrator access. |
+| Disabled account or conflicting subject link | Reject the login. |
 
-When StarQuery creates a new user from OIDC, that user is created with:
-
-- `authProvider: openid`
-- the external subject from the provider
-- no built-in admin access
-- no direct permissions by default
-
-That means a successful OIDC login does not automatically grant broad access inside StarQuery.
+StarQuery stores subjects for one configured provider. Review existing links before changing the issuer.
 
 ## Authorization After Login
 
-After login, StarQuery authorizes requests with its own permission model.
+A verified user can be provisioned automatically. StarQuery does not map provider groups or role claims to local permissions or restrict sign-in by email domain. Enforce eligibility at the provider if only approved users should be able to create an account.
 
-That model is based on:
+To grant access before first login, [provision the user](/deploy/initial-config) with the matching email and appropriate roles. Omit both password fields for an OpenID-only account. Alternatively, grant permissions in **Administration → Users** or **Manage users** after the account has been created.
 
-- user permissions
-- role permissions
-- wildcard permission patterns
+## Troubleshooting
 
-Examples include project and datasource permissions such as:
-
-- `project.view.{projectId}:read`
-- `project.manage.{projectId}:write`
-- `datasource.query.{projectId}.*:read`
-
-If a user is authenticated but lacks the required permission, StarQuery returns `403 Forbidden`.
-
-See [Permissions Reference](/reference/permissions).
-
-## Important Security Behavior
-
-The most important thing to understand is this:
-
-An unknown user who can successfully authenticate with the configured OpenID provider can currently be auto-provisioned as a StarQuery user.
-
-In practice, that means:
-
-- OIDC can create a StarQuery account for a new user
-- that user does not automatically become an admin
-- that user may still have little or no access inside StarQuery
-- but they are still able to sign in and exist as a user record
-
-If your requirement is "only explicitly approved users should be able to get into StarQuery at all", then provider-side restrictions are essential.
-
-## How To Keep Unauthorized Users Out
-
-The safest setup is layered.
-
-## 1. Restrict Access At The Identity Provider
-
-This is the primary control.
-
-Only users who should be allowed into StarQuery should be able to authenticate against the OIDC app registration. Depending on your provider, that usually means one or more of:
-
-- assign the application only to approved users
-- restrict sign-in to a specific group
-- restrict sign-in to a specific organization or tenant
-- limit who can consent to or use the client
-
-If users are blocked at the provider, they never reach the StarQuery session creation step.
-
-## 2. Use Least-Privilege Roles In StarQuery
-
-Even for approved users, avoid broad permissions unless they are needed.
-
-A good pattern is:
-
-- keep only a small number of admins
-- assign read or write access per project
-- avoid `*` except for trusted administrators
-
-## 3. Disable Users When Needed
-
-StarQuery can disable a user account. Disabled users cannot authenticate successfully into an active session even if their identity provider authentication succeeds.
-
-This is useful when:
-
-- someone should no longer have access
-- you need to revoke access before changing provider-side assignments
-- a previously auto-provisioned user should be blocked
-
-## 4. Seed A Known Admin
-
-Use the seed admin settings for a controlled first admin account:
-
-- `STARQUERY_SEED_ADMIN_EMAIL`
-- `STARQUERY_SEED_ADMIN_PASSWORD`
-- `STARQUERY_SEED_ADMIN_NAME`
-
-This ensures you have a known administrative path before relying on OIDC-managed users.
-
-## 5. Set `STARQUERY_PUBLIC_URL` Correctly
-
-In hosted deployments, set `STARQUERY_PUBLIC_URL` to the real external StarQuery URL.
-
-This helps StarQuery build the correct callback and same-origin return URLs for hosted authentication flows.
-
-## Recommended Operating Model
-
-For most production deployments, a good model is:
-
-1. allow OIDC only for a controlled set of people at the identity provider
-2. use a seeded admin for initial setup and emergency access
-3. assign StarQuery roles and permissions separately from identity
-4. disable unneeded StarQuery users promptly
-
-## Current Limitation
-
-StarQuery does not currently use OpenID group claims, role claims, or domain allowlists as a first-class authorization layer during login.
-
-So if you need behavior like:
-
-- only pre-provisioned users may sign in
-- only users from specific email domains may sign in
-- only users in a specific identity-provider group may sign in
-
-you should currently enforce that at the identity provider, or customize the StarQuery login flow.
-
-## Related Pages
-
-- [Hosted](/deploy/hosted)
-- [Hosted Configuration](/deploy/hosted-configuration)
-- [Configuration Reference](/reference/configuration)
-- [Permissions Reference](/reference/permissions)
+| Symptom | Check |
+| --- | --- |
+| **Continue with OpenID** is missing | Hosted mode, issuer and client ID on the running backend. |
+| Callback or return URL rejected | Match scheme, host and port to `STARQUERY_PUBLIC_URL` and the registered callback. CORS settings alone cannot authorize another return origin. |
+| **Invalid or expired OpenID state** | Start a new sign-in and complete it within the configured [state lifetime](/reference/configuration#auth). |
+| **OpenID sign-in denied** | Verify the ID token claims, account status and existing subject link. |
+| Login succeeds but no workspace appears | Check direct permissions and assigned [workspace roles](/reference/permissions#assign-workspace-access). |

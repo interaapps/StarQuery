@@ -189,6 +189,7 @@ export const postgresTableSchemaDialect = defineSqlTableSchemaDialect({
       quoteSqlIdentifier(column.name, 'postgres'),
       column.type.trim(),
       `GENERATED ALWAYS AS (${column.expression.trim()}) STORED`,
+      ...(column.nullable ? [] : ['NOT NULL']),
     ].join(' ')
   },
   buildKeyDefinition(key) {

@@ -1,0 +1,40 @@
+{
+  "projects": [
+    {
+      "slug": "analytics",
+      "name": "Analytics",
+      "dataSources": [
+        {
+          "name": "Reporting",
+          "type": "postgres",
+          "config": {
+            "host": { "$env": "REPORTING_HOST" },
+            "database": "analytics",
+            "user": "reader",
+            "password": { "$env": "REPORTING_PASSWORD" }
+          }
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "name": "Analyst",
+      "access": [{ "project": "analytics", "level": "read" }]
+    }
+  ],
+  "users": [
+    {
+      "name": "Administrator",
+      "email": { "$env": "ADMIN_EMAIL" },
+      "initialPassword": { "$env": "ADMIN_PASSWORD" },
+      "roles": ["admin"]
+    },
+    {
+      "name": "Reporting",
+      "email": { "$env": "ANALYST_EMAIL" },
+      "initialPassword": { "$env": "ANALYST_PASSWORD" },
+      "roles": ["analyst"]
+    }
+  ]
+}

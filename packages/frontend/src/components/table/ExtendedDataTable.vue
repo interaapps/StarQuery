@@ -1,10 +1,36 @@
 <script setup lang="ts">
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import HighlightedCode from '@/components/agent/HighlightedCode.vue'
+import { useStorage } from '@vueuse/core'
+import ColumnManager from './ColumnManager.vue'
+import ColumnLink from './ColumnLink.vue'
+import { provideColumnRelations, resourceTableKey } from './use-column-relations'
+import { columnScope, languages, type ColumnSetting } from './column-settings'
+import { display } from '@/components/analysis/result-data'
+import { displayRow, preferences, sensitive, accountScope } from '@/services/preferences'
+import { useAuthStore } from '@/stores/auth-store'
+import { openSql } from '@/services/workspace-actions'
+import { agentSourceKey, selectionAttachment } from '@/services/agent-context'
+import { useAgentStore } from '@/stores/agent-store'
+import { lookupLiteral } from '@/datasources/shared-sql/lookup-literal'
+import { quoteSqlIdentifier } from '@/datasources/shared-sql/dialect'
+import { generate, operations } from '@/datasources/shared-sql/generate'
+import type { Snapshot } from '@/components/analysis/result-data'
+import { defineAsyncComponent, inject, shallowRef } from 'vue'
+import { numericInput } from '@/datasources/shared-sql/table-draft'
+import { copyContent, copyFormats } from '@/services/data-export'
+import SpreadsheetPaste from './SpreadsheetPaste.vue'
+import { relationKey } from '@/datasources/shared-sql/relation-context'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ContextMenu, { type ContextMenuMethods } from 'primevue/contextmenu'
 import ResizeKnob from '@/components/ResizeKnob.vue'
 import SQLTableCellEditor from '@/components/table/SQLTableCellEditor.vue'
 import { useToast } from 'primevue/usetoast'
 import type { SQLTableColumn, SQLTableRowDraft } from '@/types/sql'
+
+const QuickChart = defineAsyncComponent(() => import('@/components/analysis/QuickChart.vue'))
+const chartSelection = shallowRef<Snapshot>()
+const CellInspector = defineAsyncComponent(() => import('@/components/analysis/CellInspector.vue'))
 
 type CellPosition = {
   row: number
@@ -19,7 +45,9 @@ const VIRTUAL_ROW_OVERSCAN = 12
 
 const props = withDefaults(
   defineProps<{
+    dialect?: string
     canEdit?: boolean
+    insertOnly?: boolean
   }>(),
   {
     canEdit: true,
@@ -30,16 +58,88 @@ const emit = defineEmits<{
   'update:focusedRowIndex': [value: number | null]
 }>()
 
-const columns = defineModel<SQLTableColumn[]>('columns', { required: true })
+const allColumns = defineModel<SQLTableColumn[]>('columns', { required: true })
 const rows = defineModel<SQLTableRowDraft[]>('rows', { required: true })
 
 const toast = useToast()
+const { mobile } = useMobileLayout()
 const gridContainer = useTemplateRef<HTMLDivElement>('gridContainer')
 const tableHead = useTemplateRef<HTMLTableSectionElement>('tableHead')
-const editingEditor = useTemplateRef<InstanceType<typeof SQLTableCellEditor>>('editingEditor')
 const contextMenu = useTemplateRef<ContextMenuMethods>('contextMenu')
 
-const widths = ref<Record<string, number>>({})
+const context = inject(relationKey, null)
+const agentSource = inject(agentSourceKey, null)
+const table = context ? computed(() => context.value.data) : inject(resourceTableKey, null)
+provideColumnRelations(() => table?.value ?? agentSource?.())
+const visibleRelations = computed(
+  () => context?.value.links.filter((link) => !link.columns.some(sensitive)) ?? [],
+)
+const manager = ref(false)
+const managerField = ref<string>()
+function manage(field?: string) {
+  managerField.value = field ?? columns.value[focusCell.value?.column ?? 0]?.field
+  manager.value = true
+}
+const auth = useAuthStore()
+const settings = table
+  ? useStorage<ColumnSetting[]>(
+      computed(() => columnScope(table.value, auth.currentUser?.id, context?.value.schema)),
+      [],
+      undefined,
+      { writeDefaults: false },
+    )
+  : ref<ColumnSetting[]>([])
+const byField = computed(() => new Map(settings.value.map((setting) => [setting.field, setting])))
+const fresh = () => ({
+  order: [] as string[],
+  hidden: [] as string[],
+  frozen: [] as string[],
+  widths: {} as Record<string, number>,
+})
+const layout = table
+  ? useStorage(
+      'starquery.layout.' +
+        accountScope(table.value, auth.currentUser?.id) +
+        '.' +
+        table.value.tableName,
+      fresh(),
+    )
+  : ref(fresh())
+const widths = computed({
+  get: () => layout.value.widths,
+  set: (v) => {
+    layout.value.widths = v
+  },
+})
+const ordered = computed(() => {
+  const order = layout.value.order
+  const rank = (field: string) => (order.includes(field) ? order.indexOf(field) : order.length)
+  return allColumns.value.slice().sort((a, b) => rank(a.field) - rank(b.field))
+})
+const columns = computed(() => {
+  const visible = ordered.value.filter((c) => !layout.value.hidden.includes(c.field))
+  const frozen = (c: SQLTableColumn) => Number(layout.value.frozen.includes(c.field))
+  return visible.length ? visible.sort((a, b) => frozen(b) - frozen(a)) : ordered.value
+})
+// Narrow columns for the phone without overwriting saved desktop sizes.
+function columnWidth(column: SQLTableColumn) {
+  const width = widths.value[column.field] || 220
+  return mobile.value ? Math.min(width, 144) : width
+}
+function sticky(index: number) {
+  if (mobile.value || !layout.value.frozen.includes(columns.value[index].field)) return {}
+  const left =
+    rowHeaderColumnWidth.value +
+    columns.value.slice(0, index).reduce((n, c) => n + columnWidth(c), 0)
+  return { position: 'sticky' as const, left: left + 'px', zIndex: 5 }
+}
+function fit(column: SQLTableColumn) {
+  const width = rows.value.reduce(
+    (max, row) => Math.max(max, formatDisplayValue(getRowValue(row, column)).length),
+    column.name.length + 4,
+  )
+  widths.value[column.field] = Math.max(90, Math.min(650, width * 8 + 32))
+}
 
 const anchorCell = ref<CellPosition | null>(null)
 const focusCell = ref<CellPosition | null>(null)
@@ -109,14 +209,14 @@ const clampCell = (cell: CellPosition): CellPosition => ({
 
 const isEditableColumn = (columnIndex: number) => {
   const column = columns.value[columnIndex]
-  return props.canEdit && !!column && column.readOnly !== true
+  return props.canEdit && !!column && !sensitive(column.field) && column.readOnly !== true
 }
 
 const findFirstEditableColumnIndex = () =>
-  columns.value.findIndex((column) => column.readOnly !== true)
+  columns.value.findIndex((column) => !sensitive(column.field) && column.readOnly !== true)
 
 watch(
-  columns,
+  allColumns,
   (nextColumns) => {
     widths.value = nextColumns.reduce(
       (previous, column) => ({
@@ -173,6 +273,7 @@ const virtualPaddingBottom = computed(() =>
 )
 const rowHeaderColumnWidth = computed(() => {
   const rowDigits = Math.max(3, String(Math.max(rows.value.length, 1)).length)
+  if (mobile.value) return 30 + rowDigits * 8
   return Math.max(56, 48 + rowDigits * 8)
 })
 const focusedRowIndex = computed(() => {
@@ -221,17 +322,20 @@ const selectionOverlayStyle = computed(() => {
     return null
   }
 
-  const startColumn = Math.max(0, Math.min(selectionRange.value.startColumn, columns.value.length - 1))
+  const startColumn = Math.max(
+    0,
+    Math.min(selectionRange.value.startColumn, columns.value.length - 1),
+  )
   const endColumn = Math.max(0, Math.min(selectionRange.value.endColumn, columns.value.length - 1))
 
   let width = 0
   for (let columnIndex = startColumn; columnIndex <= endColumn; columnIndex += 1) {
-    width += widths.value[columns.value[columnIndex]!.field] ?? 220
+    width += columnWidth(columns.value[columnIndex]!)
   }
 
   let left = rowHeaderColumnWidth.value
   for (let columnIndex = 0; columnIndex < startColumn; columnIndex += 1) {
-    left += widths.value[columns.value[columnIndex]!.field] ?? 220
+    left += columnWidth(columns.value[columnIndex]!)
   }
 
   return {
@@ -444,7 +548,7 @@ const recomputeRowState = (rowIndex: number) => {
     return
   }
 
-  const isDirty = columns.value.some(
+  const isDirty = allColumns.value.some(
     (column) => !valuesEqual(row.values[column.field], row.original?.[column.field]),
   )
 
@@ -454,10 +558,11 @@ const recomputeRowState = (rowIndex: number) => {
 const getValue = (rowIndex: number, columnIndex: number) => {
   const row = rows.value[rowIndex]
   const column = columns.value[columnIndex]
-  return row?.values?.[column.field]
+  return row && column ? getRowValue(row, column) : undefined
 }
 
-const getRowValue = (row: SQLTableRowDraft, column: SQLTableColumn) => row.values[column.field]
+const getRowValue = (row: SQLTableRowDraft, column: SQLTableColumn) =>
+  sensitive(column.field) && row.values[column.field] != null ? '••••••' : row.values[column.field]
 
 const formatDisplayValue = (value: unknown) => {
   const text =
@@ -539,8 +644,7 @@ const normalizeInputValue = (rawValue: unknown, rowIndex: number, columnIndex: n
   }
 
   if (typeof currentValue === 'number' || /(int|decimal|float|double)/.test(type)) {
-    const numericValue = Number(rawValue)
-    return Number.isNaN(numericValue) ? rawValue : numericValue
+    return numericInput(rawValue)
   }
 
   if (typeof currentValue === 'boolean' || /(bool|tinyint\(1\))/.test(type)) {
@@ -552,7 +656,7 @@ const normalizeInputValue = (rawValue: unknown, rowIndex: number, columnIndex: n
 
 const setValue = (rowIndex: number, columnIndex: number, value: unknown) => {
   const row = rows.value[rowIndex]
-  if (!row || row.state === 'deleted') return
+  if (!row || row.state === 'deleted' || (props.insertOnly && row.original)) return
 
   const field = columns.value[columnIndex].field
   row.values = {
@@ -564,16 +668,12 @@ const setValue = (rowIndex: number, columnIndex: number, value: unknown) => {
 }
 
 const startEditing = (rowIndex: number, columnIndex: number) => {
-  if (!isEditableColumn(columnIndex)) return
+  if (!isEditableColumn(columnIndex) || (props.insertOnly && rows.value[rowIndex]?.original)) return
   if (rows.value[rowIndex]?.state === 'deleted') return
 
   setSelection({ row: rowIndex, column: columnIndex })
   editingCell.value = { row: rowIndex, column: columnIndex }
   editingValue.value = getValue(rowIndex, columnIndex) ?? null
-
-  nextTick(() => {
-    editingEditor.value?.focusEditor()
-  })
 }
 
 const commitEditing = () => {
@@ -590,7 +690,7 @@ const cancelEditing = () => {
 }
 
 const addRow = () => {
-  const values = columns.value.reduce(
+  const values = allColumns.value.reduce(
     (previous, column) => ({
       ...previous,
       [column.field]: column.defaultValue ?? null,
@@ -615,7 +715,7 @@ const addRow = () => {
 }
 
 const duplicateSelectedRows = () => {
-  if (!selectedRowIndexes.value.length) return
+  if (!props.canEdit || !selectedRowIndexes.value.length) return
   finishPendingEdit()
 
   const insertionIndex = Math.max(...selectedRowIndexes.value) + 1
@@ -624,7 +724,7 @@ const duplicateSelectedRows = () => {
     .filter((row): row is SQLTableRowDraft => !!row && row.state !== 'deleted')
     .map((row) => ({
       id: createRowId(),
-      values: columns.value.reduce(
+      values: allColumns.value.reduce(
         (previous, column) => ({
           ...previous,
           [column.field]: isAutoGeneratedColumn(column)
@@ -647,7 +747,11 @@ const duplicateSelectedRows = () => {
 }
 
 const deleteSelectedRows = () => {
-  if (!selectedRowIndexes.value.length) return
+  if (!props.canEdit || !selectedRowIndexes.value.length) return
+  if (props.insertOnly && selectedRowIndexes.value.some((index) => rows.value[index]?.original)) {
+    toast.add({ severity: 'warn', summary: 'Deleting saved rows requires a primary key.', life: 3000 })
+    return
+  }
   finishPendingEdit()
 
   const indexes = [...selectedRowIndexes.value].sort((left, right) => right - left)
@@ -878,7 +982,24 @@ const startDragAutoScroll = () => {
   dragScrollFrame = requestAnimationFrame(runDragAutoScroll)
 }
 
+const inspector = ref<{ column: string; row: Record<string, unknown>; value: unknown }>()
+function inspect(cell: CellPosition | null) {
+  if (!cell) return
+  const row = rows.value[cell.row]
+  const column = columns.value[cell.column]
+  if (!row || !column) return
+  inspector.value = {
+    column: column.field,
+    row: displayRow(row.values),
+    value: getRowValue(row, column),
+  }
+}
 const onGridKeyDown = (event: KeyboardEvent) => {
+  if (event.code === 'Space' && !editingCell.value && focusCell.value) {
+    event.preventDefault()
+    inspect(focusCell.value)
+    return
+  }
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
     return
 
@@ -1005,7 +1126,253 @@ const showContextMenu = (event: MouseEvent, rowIndex?: number, columnIndex?: num
   contextMenu.value?.show(event)
 }
 
+const sheet = ref<InstanceType<typeof SpreadsheetPaste>>()
+function paste(event: ClipboardEvent) {
+  if (!props.canEdit || !context || editingCell.value || event.target !== gridContainer.value)
+    return
+  event.preventDefault()
+  sheet.value?.preview(event.clipboardData?.getData('text/plain') ?? '')
+}
+async function pasteFromClipboard() {
+  try {
+    sheet.value?.preview(await navigator.clipboard.readText())
+  } catch {
+    toast.add({
+      severity: 'warn',
+      summary: 'Select the grid and press Ctrl/⌘ V to paste.',
+      life: 3000,
+    })
+  }
+}
+function insertRows(values: Record<string, unknown>[]) {
+  if (!props.canEdit) return
+  const index = rows.value.length
+  rows.value.push(
+    ...values.map((values) => ({
+      id: createRowId(),
+      values,
+      original: null,
+      state: 'new' as const,
+    })),
+  )
+  nextTick(() => setSelection({ row: index, column: 0 }))
+}
+async function copyAs(format: (typeof copyFormats)[number]) {
+  const fields = selectedColumnIndexes.value.map((i) => columns.value[i].field)
+  const data = selectedRowIndexes.value.map((i) =>
+    Object.fromEntries(fields.map((f) => [f, displayRow(rows.value[i].values)[f]])),
+  )
+  try {
+    await navigator.clipboard.writeText(
+      copyContent(format, {
+        columns: fields,
+        rows: data,
+        dialect: context?.value.data.sourceType ?? props.dialect,
+        fileBaseName: context?.value.data.tableName ?? 'result',
+      }),
+    )
+    toast.add({ severity: 'success', summary: 'Copied as ' + format, life: 1500 })
+  } catch (e) {
+    toast.add({
+      severity: 'warn',
+      summary: 'Could not copy selection',
+      detail: (e as Error).message,
+      life: 3000,
+    })
+  }
+}
+watch(
+  () => [preferences.value.masking, preferences.value.sensitive],
+  () => {
+    inspector.value = undefined
+    editingCell.value = null
+  },
+)
+watch(
+  () => columns.value.map((c) => c.field).join('\0'),
+  () => {
+    anchorCell.value = focusCell.value = null
+    editingCell.value = null
+  },
+)
+watch(rows, () => {
+  anchorCell.value = focusCell.value = null
+  inspector.value = undefined
+})
+const statistics = computed(() => {
+  if (!selectionRange.value || selectionIsSingleCell.value) return {}
+  let total = 0,
+    count = 0,
+    nulls = 0,
+    n = 0,
+    min = Infinity,
+    max = -Infinity
+  for (const y of selectedRowIndexes.value)
+    for (const x of selectedColumnIndexes.value) {
+      const v = getValue(y, x)
+      count++
+      if (v == null) nulls++
+      else if (
+        (typeof v === 'number' || (typeof v === 'string' && v.trim())) &&
+        Number.isFinite(Number(v))
+      ) {
+        total += Number(v)
+        n++
+        min = Math.min(min, Number(v))
+        max = Math.max(max, Number(v))
+      }
+    }
+  return {
+    Count: count,
+    Nulls: nulls,
+    ...(n
+      ? { Sum: +total.toPrecision(14), Avg: +(total / n).toPrecision(12), Min: min, Max: max }
+      : {}),
+  }
+})
+async function copyStat(value: unknown) {
+  try {
+    await navigator.clipboard.writeText(String(value))
+    toast.add({ severity: 'success', summary: 'Copied ' + value, life: 1200 })
+  } catch {
+    toast.add({ severity: 'warn', summary: 'Clipboard unavailable', life: 2000 })
+  }
+}
+function filter(operator: string) {
+  const ctx = context?.value,
+    cell = contextCell.value ?? focusCell.value
+  if (!ctx || !cell) return
+  try {
+    const type = ctx.data.sourceType ?? 'mysql'
+    const field = quoteSqlIdentifier(columns.value[cell.column].field, type)
+    const value = getValue(cell.row, cell.column)
+    const literal = (v: unknown) => lookupLiteral(v, type)
+    const values = selectedRowIndexes.value
+      .map((i) => getValue(i, cell.column))
+      .filter((v) => v != null)
+    const op = operator === 'Add to filter' ? '=' : operator
+    const sql =
+      op === 'IN'
+        ? 'IN (' + [...new Set(values.map(literal))].join(', ') + ')'
+        : op.startsWith('IS ')
+          ? op
+          : op + ' ' + literal(value)
+    ctx.filter(field + ' ' + sql, operator === 'Add to filter')
+  } catch (e) {
+    toast.add({ severity: 'warn', summary: (e as Error).message, life: 3000 })
+  }
+}
+const filters = computed(() => {
+  const cell = contextCell.value ?? focusCell.value
+  if (
+    !context?.value.canRun ||
+    !cell ||
+    !columns.value[cell.column] ||
+    sensitive(columns.value[cell.column].field)
+  )
+    return []
+  const ops = ['IS NULL', 'IS NOT NULL']
+  if (getValue(cell.row, cell.column) != null)
+    ops.unshift('=', '<>', '>', '>=', '<', '<=', 'IN', 'Add to filter')
+  return [
+    {
+      label: 'Filter by value',
+      icon: 'ti ti-filter',
+      items: ops.map((label) => ({ label, command: () => filter(label) })),
+    },
+  ]
+})
+function generateSql(kind: string) {
+  const ctx = context?.value
+  if (!ctx) return
+  try {
+    const sql = generate(
+      kind,
+      ctx.data.sourceType ?? 'mysql',
+      ctx.data.tableName,
+      allColumns.value,
+      selectedRowIndexes.value.map((i) => rows.value[i].values),
+      ctx.schema,
+    )
+    openSql(ctx.data, sql, kind + ' · ' + ctx.data.tableName)
+  } catch (e) {
+    toast.add({ severity: 'warn', summary: (e as Error).message, life: 3500 })
+  }
+}
+const agent = useAgentStore()
+function attachSelection() {
+  const range = selectionRange.value
+  if (!range || !agentSource) return
+  try {
+    const fields = selectedColumnIndexes.value.map((i) => columns.value[i].field)
+    const cells = selectionAttachment(fields, selectedRowIndexes.value.length, (row, column) =>
+      getValue(row + range.startRow, column + range.startColumn),
+    )
+    agent.add(agentSource(), cells)
+  } catch (error) {
+    toast.add({
+      severity: 'warn',
+      summary: 'Cannot attach selection',
+      detail: error instanceof Error ? error.message : 'Select fewer cells.',
+      life: 3500,
+    })
+  }
+}
+function chartRange() {
+  if (!selectionRange.value) return
+  const indices = selectedColumnIndexes.value
+  const fields = indices.map((i) => columns.value[i].field)
+  chartSelection.value = {
+    name: 'Grid selection',
+    columns: fields,
+    rows: selectedRowIndexes.value.map((r) =>
+      Object.fromEntries(indices.map((c, i) => [fields[i], getValue(r, c)])),
+    ),
+  }
+}
 const contextMenuItems = computed(() => [
+  ...(agent.available && agentSource
+    ? [
+        {
+          label: 'Ask agent about selection',
+          icon: 'ti ti-sparkles',
+          disabled: !selectionRange.value,
+          command: attachSelection,
+        },
+      ]
+    : []),
+  {
+    label: 'Chart selection',
+    icon: 'ti ti-chart-bar',
+    disabled: !selectionRange.value,
+    command: chartRange,
+  },
+  ...filters.value,
+  ...(context?.value.canRun
+    ? [
+        {
+          label: 'Generate SQL',
+          icon: 'ti ti-code',
+          disabled: allColumns.value.some((c) => sensitive(c.field)),
+          items: operations
+            .filter(
+              (label) =>
+                label !== 'UPSERT' ||
+                ['mysql', 'mariadb', 'sqlite', 'postgres', 'duckdb', 'cockroachdb'].includes(
+                  context.value.data.sourceType ?? '',
+                ),
+            )
+            .filter((label) => label !== 'TRUNCATE' || context.value.data.sourceType !== 'sqlite')
+            .map((label) => ({ label, command: () => generateSql(label) })),
+        },
+      ]
+    : []),
+  {
+    label: 'Inspect cell',
+    icon: 'ti ti-zoom-in-area',
+    disabled: !focusCell.value,
+    command: () => inspect(contextCell.value ?? focusCell.value),
+  },
   {
     label: 'Edit cell',
     icon: 'ti ti-edit',
@@ -1013,6 +1380,7 @@ const contextMenuItems = computed(() => [
       !selectionIsSingleCell.value ||
       !props.canEdit ||
       !focusCell.value ||
+      (props.insertOnly && !!rows.value[focusCell.value.row]?.original) ||
       !isEditableColumn(focusCell.value.column),
     command: () => {
       const cell = focusCell.value
@@ -1024,6 +1392,19 @@ const contextMenuItems = computed(() => [
     icon: 'ti ti-copy',
     command: () => void copySelection(),
   },
+  {
+    label: 'Copy as',
+    icon: 'ti ti-copy-plus',
+    disabled: !selectionRange.value,
+    items: copyFormats.map((label) => ({
+      label,
+      disabled: label === 'WHERE IN' && selectedColumnIndexes.value.length !== 1,
+      command: () => void copyAs(label),
+    })),
+  },
+  ...(context && props.canEdit
+    ? [{ label: 'Paste from Excel', icon: 'ti ti-clipboard', command: pasteFromClipboard }]
+    : []),
   {
     label: 'Set NULL',
     icon: 'ti ti-eraser',
@@ -1046,7 +1427,7 @@ const contextMenuItems = computed(() => [
   {
     label: 'Delete row(s)',
     icon: 'ti ti-trash',
-    disabled: !props.canEdit,
+    disabled: !props.canEdit || (props.insertOnly && selectedRowIndexes.value.some((i) => rows.value[i]?.original)),
     command: deleteSelectedRows,
   },
   {
@@ -1090,6 +1471,8 @@ watch(
 )
 
 defineExpose({
+  manage,
+  importFile: () => sheet.value?.choose(),
   addRow,
   duplicateSelectedRows,
   deleteSelectedRows,
@@ -1107,195 +1490,312 @@ defineExpose({
 </script>
 
 <template>
-  <div
-    ref="gridContainer"
-    tabindex="0"
-    class="relative h-full overflow-auto outline-none"
-    @keydown="onGridKeyDown"
-    @scroll="onGridScroll"
-    @contextmenu.prevent="showContextMenu($event)"
-  >
-    <div class="relative w-fit min-w-full">
-      <div
-        v-if="selectionOverlayStyle"
-        class="pointer-events-none absolute z-10 rounded-[3px] bg-primary-500/15 ring-inset ring-1 ring-primary-500/30"
-        :style="selectionOverlayStyle"
-      />
+  <div class="relative h-full">
+    <div
+      ref="gridContainer"
+      tabindex="0"
+      class="relative h-full overflow-auto outline-none"
+      @paste="paste"
+      @keydown="onGridKeyDown"
+      @scroll="onGridScroll"
+      @contextmenu.prevent="showContextMenu($event)"
+    >
+      <div class="relative w-fit min-w-full">
+        <div
+          v-if="selectionOverlayStyle"
+          class="pointer-events-none absolute z-10 rounded-[3px] bg-primary-500/15 ring-inset ring-1 ring-primary-500/30"
+          :style="selectionOverlayStyle"
+        />
 
-      <table class="m-[-1px] select-none" style="width: max-content">
-      <thead ref="tableHead">
-        <tr class="sticky top-0 left-0 bg-[#F9F9F9] dark:bg-[#202020] z-20">
-          <th
-            class="sticky left-0 z-30 bg-[#F9F9F9] dark:bg-[#202020] border app-border border-t-0 border-l-0"
-            :style="{
-              width: `${rowHeaderColumnWidth}px`,
-              minWidth: `${rowHeaderColumnWidth}px`,
-              maxWidth: `${rowHeaderColumnWidth}px`,
-            }"
-          >
-            <button
-              class="w-full h-full min-w-[3rem] hover:bg-neutral-500/10 text-xs uppercase tracking-[0.14em] rounded-md py-2 opacity-55"
-              @click="selectAll"
-            >
-              All
-            </button>
-          </th>
-
-          <th
-            v-for="(column, columnIndex) of columns"
-            :key="column.field"
-            align="left"
-            class="border app-border font-normal mono text-xs relative border-t-0 select-none"
-            :class="{ 'bg-black/5 dark:bg-white/10': isColumnSelected(columnIndex) }"
-            :style="{ width: `${widths[column.field] || 220}px` }"
-            @click="selectColumn(columnIndex)"
-          >
-            <div class="flex items-center gap-2 justify-between px-2 py-1">
-              <div class="flex items-center gap-2 min-w-0">
-                <i
-                  :class="`ti ${column.primaryKey ? 'ti-key text-amber-500' : 'ti-columns-3 opacity-50'}`"
-                />
-                <div class="flex flex-col min-w-0">
-                  <span class="truncate">{{ column.name }}</span>
-                  <span class="truncate text-[10px] opacity-45 mt-[-2px]">{{
-                    column.type || 'column'
-                  }}</span>
-                </div>
-              </div>
-              <i class="ti ti-selector opacity-35" />
-            </div>
-
-            <ResizeKnob
-              v-model:width="widths[column.field]"
-              class="absolute right-[-0.3rem] top-0 z-10"
-            />
-          </th>
-        </tr>
-      </thead>
-
-      <tbody>
-        <tr v-if="virtualPaddingTop > 0" aria-hidden="true">
-          <td
-            :colspan="columns.length + 1"
-            class="border-0 p-0"
-            :style="{ height: `${virtualPaddingTop}px` }"
-          />
-        </tr>
-
-        <tr
-          v-for="{ row, rowIndex } in visibleRows"
-          :key="row.id"
-          :data-row-index="rowIndex"
-          :class="{
-            'bg-neutral-500/5': (rowIndex + 1) % 2 === 0 && row.state === 'clean',
-            'bg-emerald-500/8': row.state === 'new',
-            'bg-amber-500/8': row.state === 'modified',
-            'bg-red-500/10 line-through': row.state === 'deleted',
-          }"
-        >
-          <td
-            class="border app-border px-3 text-center sticky left-0 z-10 bg-neutral-50 dark:bg-neutral-900 mono text-xs border-l-0"
-            :style="{
-              width: `${rowHeaderColumnWidth}px`,
-              minWidth: `${rowHeaderColumnWidth}px`,
-              maxWidth: `${rowHeaderColumnWidth}px`,
-            }"
-            @click="selectRow(rowIndex)"
-          >
-            <div class="flex items-center gap-2 py-1">
-              <span
-                class="w-2 h-2 rounded-full"
-                :class="{
-                  'bg-transparent border border-neutral-300 dark:border-neutral-700':
-                    row.state === 'clean',
-                  'bg-emerald-500': row.state === 'new',
-                  'bg-amber-500': row.state === 'modified',
-                  'bg-red-500': row.state === 'deleted',
+        <table class="data-table m-[-1px] select-none" style="width: max-content">
+          <thead ref="tableHead">
+            <tr class="sticky top-0 left-0 bg-[#F9F9F9] dark:bg-[#202020] z-20">
+              <th
+                class="sticky left-0 z-30 bg-[#F9F9F9] dark:bg-[#202020] border app-border border-t-0 border-l-0"
+                :style="{
+                  width: `${rowHeaderColumnWidth}px`,
+                  minWidth: `${rowHeaderColumnWidth}px`,
+                  maxWidth: `${rowHeaderColumnWidth}px`,
                 }"
+              >
+                <button
+                  class="w-full h-full min-w-[3rem] hover:bg-neutral-500/10 text-xs uppercase tracking-[0.14em] rounded-md py-2 opacity-55"
+                  @click="selectAll"
+                >
+                  All
+                </button>
+              </th>
+
+              <th
+                v-for="(column, columnIndex) of columns"
+                :key="column.field"
+                align="left"
+                class="border app-border font-normal mono text-xs relative border-t-0 select-none"
+                :class="{
+                  'bg-black/5 dark:bg-white/10': isColumnSelected(columnIndex),
+                  'bg-white dark:bg-neutral-900': layout.frozen.includes(column.field),
+                }"
+                @dblclick.stop="fit(column)"
+                :style="{ ...sticky(columnIndex), width: `${columnWidth(column)}px` }"
+                @click="selectColumn(columnIndex)"
+                title="Right-click for column settings"
+                @contextmenu.stop.prevent="manage(column.field)"
+              >
+                <div class="flex items-center gap-2 justify-between px-2 py-1">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <i
+                      class="ti"
+                      :class="
+                        column.primaryKey
+                          ? 'ti-key text-amber-500'
+                          : byField.get(column.field)?.relation
+                            ? 'ti-link text-primary-500'
+                            : 'ti-columns-3 opacity-50'
+                      "
+                    />
+                    <div class="flex flex-col min-w-0">
+                      <span class="truncate">{{ column.name }}</span>
+                      <span class="truncate text-[10px] opacity-45 mt-[-2px]"
+                        >{{ column.type || 'column'
+                        }}<template v-if="byField.get(column.field)?.language">
+                          · {{ languages[byField.get(column.field)!.language!] }}</template
+                        ></span
+                      >
+                    </div>
+                  </div>
+                  <button
+                    v-if="context?.canRun"
+                    title="Sort · Shift-click to add"
+                    class="ti ti-selector opacity-40 hover:opacity-100"
+                    @click.stop="context.sort(column.field, $event.shiftKey)"
+                  />
+                </div>
+
+                <ResizeKnob
+                  v-if="!mobile"
+                  :min-width="64"
+                  v-model:width="widths[column.field]"
+                  class="absolute right-[-0.3rem] top-0 z-10"
+                />
+              </th>
+            </tr>
+          </thead>
+
+          <tbody>
+            <tr v-if="virtualPaddingTop > 0" aria-hidden="true">
+              <td
+                :colspan="columns.length + 1"
+                class="border-0 p-0"
+                :style="{ height: `${virtualPaddingTop}px` }"
               />
-              <span class="opacity-60">{{ rowIndex + 1 }}</span>
-            </div>
-          </td>
+            </tr>
 
-          <td
-            v-for="(column, columnIndex) of columns"
-            :key="column.field"
-            :data-cell-row="rowIndex"
-            :data-cell-column="columnIndex"
-            class="border app-border mono text-xs align-top"
-            :class="{
-              'opacity-65': row.state === 'deleted',
-            }"
-            :style="{
-              width: `${widths[column.field] || 220}px`,
-              minWidth: `${widths[column.field] || 220}px`,
-              maxWidth: `${widths[column.field] || 220}px`,
-            }"
-            @mousedown="onCellMouseDown($event, rowIndex, columnIndex)"
-            @dblclick="startEditing(rowIndex, columnIndex)"
-            @contextmenu.prevent="showContextMenu($event, rowIndex, columnIndex)"
-          >
-            <SQLTableCellEditor
-              v-if="
-                editingCell?.row === rowIndex &&
-                editingCell?.column === columnIndex &&
-                row.state !== 'deleted'
-              "
-              ref="editingEditor"
-              v-model="editingValue"
-              :column="column"
-              @commit="commitEditing"
-              @cancel="cancelEditing"
-            />
-
-            <div
-              v-else
-              class="px-1.5 py-1 min-h-[1.5rem] max-w-full overflow-hidden whitespace-nowrap truncate"
+            <tr
+              v-for="{ row, rowIndex } in visibleRows"
+              :key="row.id"
+              :data-row-index="rowIndex"
               :class="{
-                'text-primary-500/80': row.state === 'new',
-                'text-amber-500/90': row.state === 'modified',
+                'bg-neutral-500/5': (rowIndex + 1) % 2 === 0 && row.state === 'clean',
+                'bg-emerald-500/8': row.state === 'new',
+                'bg-amber-500/8': row.state === 'modified',
+                'bg-red-500/10 line-through': row.state === 'deleted',
               }"
             >
-              <span v-if="getRowValue(row, column) === null || getRowValue(row, column) === undefined" class="opacity-35">
-                NULL
-              </span>
-              <span
-                v-else
-                class="inline-flex max-w-full items-center gap-1 overflow-hidden truncate align-top"
+              <td
+                class="border app-border px-3 text-center sticky left-0 z-10 bg-neutral-50 dark:bg-neutral-900 mono text-xs border-l-0"
+                :style="{
+                  width: `${rowHeaderColumnWidth}px`,
+                  minWidth: `${rowHeaderColumnWidth}px`,
+                  maxWidth: `${rowHeaderColumnWidth}px`,
+                }"
+                @click="selectRow(rowIndex)"
               >
-                <template v-for="(segment, segmentIndex) in getCachedDisplaySegments(row, column)" :key="segmentIndex">
+                <div class="flex items-center gap-2 py-1">
                   <span
-                    v-if="/^\r?\n$/.test(segment)"
-                    class="inline-flex shrink-0 items-center rounded-sm bg-neutral-100 px-1 py-0.5 text-[11px] leading-none text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+                    class="w-2 h-2 rounded-full"
+                    :class="{
+                      'bg-transparent border border-neutral-300 dark:border-neutral-700':
+                        row.state === 'clean',
+                      'bg-emerald-500': row.state === 'new',
+                      'bg-amber-500': row.state === 'modified',
+                      'bg-red-500': row.state === 'deleted',
+                    }"
+                  />
+                  <span class="opacity-60">{{ rowIndex + 1 }}</span>
+                </div>
+              </td>
+
+              <td
+                v-for="(column, columnIndex) of columns"
+                :key="column.field"
+                :data-cell-row="rowIndex"
+                :data-cell-column="columnIndex"
+                class="border app-border mono text-xs align-top"
+                :class="{
+                  'opacity-65': row.state === 'deleted',
+                  'bg-white dark:bg-neutral-900': layout.frozen.includes(column.field),
+                }"
+                :style="{
+                  ...sticky(columnIndex),
+                  width: `${columnWidth(column)}px`,
+                  minWidth: `${columnWidth(column)}px`,
+                  maxWidth: `${columnWidth(column)}px`,
+                }"
+                @mousedown="onCellMouseDown($event, rowIndex, columnIndex)"
+                @dblclick="startEditing(rowIndex, columnIndex)"
+                @contextmenu.stop.prevent="showContextMenu($event, rowIndex, columnIndex)"
+              >
+                <SQLTableCellEditor
+                  v-if="
+                    editingCell?.row === rowIndex &&
+                    editingCell?.column === columnIndex &&
+                    row.state !== 'deleted'
+                  "
+                  v-model="editingValue"
+                  :column="column"
+                  @commit="commitEditing"
+                  @cancel="cancelEditing"
+                />
+
+                <div
+                  v-else
+                  class="cell-value px-1.5 py-1 min-h-[1.5rem] max-w-full overflow-hidden whitespace-nowrap truncate"
+                  :class="{
+                    'text-primary-500/80': row.state === 'new',
+                    'text-amber-500/90': row.state === 'modified',
+                  }"
+                >
+                  <button
+                    v-if="
+                      visibleRelations.some((link) => link.columns.includes(column.field)) &&
+                      getRowValue(row, column) != null
+                    "
+                    class="mr-1 text-primary-500"
+                    aria-label="View related record"
+                    @mousedown.stop
+                    @dblclick.stop
+                    @click.stop="inspect({ row: rowIndex, column: columnIndex })"
                   >
-                    \n
+                    <i class="ti ti-link" />
+                  </button>
+                  <ColumnLink
+                    v-if="byField.get(column.field)?.relation && row.state !== 'deleted'"
+                    :link="byField.get(column.field)!.relation!"
+                    :column="column.field"
+                    :row="row.values"
+                  />
+                  <span
+                    v-if="
+                      getRowValue(row, column) === null || getRowValue(row, column) === undefined
+                    "
+                    class="opacity-35"
+                  >
+                    NULL
                   </span>
-                  <span v-else class="truncate">
-                    {{ segment }}
+                  <HighlightedCode
+                    v-else-if="byField.get(column.field)?.language && !sensitive(column.field)"
+                    inline
+                    :lang="byField.get(column.field)!.language!"
+                    :code="formatDisplayValue(display(getRowValue(row, column)))"
+                  />
+                  <span
+                    v-else
+                    class="inline-flex max-w-full items-center gap-1 overflow-hidden truncate align-top"
+                  >
+                    <template
+                      v-for="(segment, segmentIndex) in getCachedDisplaySegments(row, column)"
+                      :key="segmentIndex"
+                    >
+                      <span
+                        v-if="/^\r?\n$/.test(segment)"
+                        class="inline-flex shrink-0 items-center rounded-sm bg-neutral-100 px-1 py-0.5 text-[11px] leading-none text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+                      >
+                        \n
+                      </span>
+                      <span v-else class="truncate">
+                        {{ segment }}
+                      </span>
+                    </template>
                   </span>
-                </template>
-              </span>
-              <i v-if="column.readOnly" class="ti ti-lock text-[11px] opacity-30" />
-            </div>
-          </td>
-        </tr>
+                  <i v-if="column.readOnly" class="ti ti-lock text-[11px] opacity-30" />
+                  <button
+                    v-if="mobile && selectionIsSingleCell && isCellSelected(rowIndex, columnIndex)"
+                    class="absolute inset-y-0 right-0 w-9 app-bg text-primary-500 text-base"
+                    aria-label="Cell actions"
+                    @mousedown.stop
+                    @dblclick.stop
+                    @click.stop="showContextMenu($event, rowIndex, columnIndex)"
+                  >
+                    <i class="ti ti-dots" />
+                  </button>
+                </div>
+              </td>
+            </tr>
 
-        <tr v-if="virtualPaddingBottom > 0" aria-hidden="true">
-          <td
-            :colspan="columns.length + 1"
-            class="border-0 p-0"
-            :style="{ height: `${virtualPaddingBottom}px` }"
-          />
-        </tr>
-      </tbody>
-    </table>
+            <tr v-if="virtualPaddingBottom > 0" aria-hidden="true">
+              <td
+                :colspan="columns.length + 1"
+                class="border-0 p-0"
+                :style="{ height: `${virtualPaddingBottom}px` }"
+              />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <ColumnManager
+        v-if="manager"
+        v-model="layout"
+        v-model:settings="settings"
+        :initial-field="managerField"
+        :persistent="!!table"
+        :order="ordered.map((c) => c.field)"
+        :columns="allColumns"
+        :rows="rows"
+        @close="manager = false"
+      />
+      <CellInspector
+        v-if="inspector"
+        v-bind="inspector"
+        :setting="byField.get(inspector.column)"
+        :data="context?.data"
+        :links="visibleRelations.filter((link) => link.columns.includes(inspector!.column))"
+        @close="inspector = undefined"
+      />
+      <SpreadsheetPaste
+        v-if="context && canEdit"
+        ref="sheet"
+        :columns="allColumns"
+        :existing="rows.map((r) => r.values)"
+        @insert="insertRows"
+      />
+      <ContextMenu
+        ref="contextMenu"
+        class="text-xs"
+        :pt="{ itemLink: 'p-2 px-3' }"
+        :model="contextMenuItems"
+      />
     </div>
-
-    <ContextMenu
-      ref="contextMenu"
-      class="text-xs"
-      :pt="{ itemLink: 'p-2 px-3' }"
-      :model="contextMenuItems"
-    />
+    <QuickChart v-if="chartSelection" :data="chartSelection" @close="chartSelection = undefined" />
+    <div
+      v-if="selectionRange && !selectionIsSingleCell"
+      class="absolute inset-x-0 bottom-0 flex overflow-auto items-center justify-end gap-3 bg-white dark:bg-neutral-900 border-t app-border text-[11px] mono h-6 px-3 z-20"
+    >
+      <button
+        class="hover:text-primary whitespace-nowrap flex items-center gap-1"
+        aria-label="Chart selection"
+        @click="chartRange"
+      >
+        <i class="ti ti-chart-bar" />Chart
+      </button>
+      <button
+        v-for="(value, key) in statistics"
+        :key="key"
+        class="hover:text-primary whitespace-nowrap"
+        @click="copyStat(value)"
+      >
+        <span class="opacity-60">{{ key }}</span> {{ value }}
+      </button>
+    </div>
   </div>
 </template>

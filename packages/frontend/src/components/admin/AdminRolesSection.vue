@@ -1,93 +1,101 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import Button from 'primevue/button'
-import Tag from 'primevue/tag'
 import type { AdminRoleRecord } from '@/types/admin'
-
-defineProps<{
-  roles: AdminRoleRecord[]
-  canManageRoles: boolean
-}>()
-
-defineEmits<{
-  create: []
-  edit: [role: AdminRoleRecord]
-  remove: [role: AdminRoleRecord]
-}>()
-
-function previewPermissions(permissions: string[]) {
-  return permissions.slice(0, 4)
-}
+import AdminList from './AdminList.vue'
+defineProps<{ revision: number; canManageRoles: boolean }>()
+defineEmits<{ edit: [role: AdminRoleRecord]; remove: [role: AdminRoleRecord] }>()
+const expanded = ref('')
 </script>
-
 <template>
-  <section class="mb-8">
-    <div class="flex items-center justify-between gap-3 mb-3">
-      <div>
-        <h2 class="text-lg font-semibold">Roles</h2>
-        <p class="text-sm opacity-70">
-          Bundle permission patterns into reusable access profiles.
-        </p>
-      </div>
-
-      <Button
-        v-if="canManageRoles"
-        size="small"
-        icon="ti ti-plus"
-        label="Add role"
-        @click="$emit('create')"
-      />
-    </div>
-
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-      <div
-        v-for="role of roles"
-        :key="role.id"
-        class="rounded-2xl border app-border px-4 py-4 flex flex-col gap-3"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="font-semibold">{{ role.name }}</h3>
-            <div class="mono text-xs opacity-55 mt-1">{{ role.slug }}</div>
-          </div>
-
-          <div v-if="canManageRoles" class="flex items-center gap-1">
-            <Button
-              size="small"
-              icon="ti ti-edit"
-              text
-              rounded
-              severity="secondary"
-              @click="$emit('edit', role)"
-            />
-            <Button
-              size="small"
-              icon="ti ti-trash"
-              text
-              rounded
-              severity="secondary"
-              @click="$emit('remove', role)"
-            />
-          </div>
-        </div>
-
-        <p class="text-sm opacity-75 min-h-[2.5rem]">
-          {{ role.description || 'No description yet.' }}
-        </p>
-
-        <div class="flex flex-wrap gap-2">
-          <Tag
-            v-for="permission of previewPermissions(role.permissions)"
-            :key="permission"
-            :value="permission"
-            severity="secondary"
-          />
-          <Tag
-            v-if="role.permissions.length > 4"
-            :value="`+${role.permissions.length - 4} more`"
-            severity="contrast"
-          />
-        </div>
-      </div>
-    </div>
-  </section>
+  <AdminList
+    v-slot="{ records }"
+    section="roles"
+    :revision="revision"
+    search="Search roles or permissions"
+    :filters="{ '': 'All roles', assigned: 'Assigned', unused: 'Unassigned' }"
+    empty="No roles yet"
+    icon="ti ti-shield"
+  >
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th class="w-[27%]">Role</th>
+          <th>Description</th>
+          <th class="w-[15%]">Members</th>
+          <th class="w-[18%]">Permissions</th>
+          <th class="w-24"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody v-for="role in records" :key="role.id">
+        <tr>
+          <td>
+            <button
+              class="identity"
+              :aria-expanded="expanded === role.id"
+              @click="expanded = expanded === role.id ? '' : role.id"
+            >
+              <span class="avatar rounded-lg"><i class="ti ti-shield-check text-lg" /></span>
+              <span class="min-w-0"
+                ><span class="title-line">{{ role.name }}</span
+                ><span class="sub-line mono">{{ role.slug }}</span></span
+              >
+            </button>
+          </td>
+          <td data-label="Description">
+            <span class="muted line-clamp-2" :title="role.description || ''">{{
+              role.description || '—'
+            }}</span>
+          </td>
+          <td data-label="Members">
+            <RouterLink
+              class="inline-flex items-center gap-1.5 hover:underline"
+              :to="{ path: '/admin/users', query: { role: role.id, label: role.name } }"
+            >
+              <i class="ti ti-users muted" />{{ role.members }}
+            </RouterLink>
+          </td>
+          <td data-label="Permissions">
+            <button
+              class="chip"
+              :aria-expanded="expanded === role.id"
+              @click="expanded = expanded === role.id ? '' : role.id"
+            >
+              {{ role.permissions.includes('*') ? 'Full access' : role.permissions.length }}
+              <i class="ti" :class="expanded === role.id ? 'ti-chevron-up' : 'ti-chevron-down'" />
+            </button>
+          </td>
+          <td class="actions">
+            <div v-if="canManageRoles" class="flex justify-end">
+              <Button
+                size="small"
+                text
+                severity="secondary"
+                icon="ti ti-pencil"
+                :aria-label="'Edit ' + role.name"
+                v-tooltip.top="'Edit role'"
+                @click="$emit('edit', role)"
+              />
+              <Button
+                size="small"
+                text
+                severity="secondary"
+                icon="ti ti-trash"
+                :aria-label="'Delete ' + role.name"
+                v-tooltip.top="'Delete role'"
+                @click="$emit('remove', role)"
+              />
+            </div>
+          </td>
+        </tr>
+        <tr v-if="expanded === role.id" class="details">
+          <td colspan="5">
+            <p v-if="role.description" class="mb-2">{{ role.description }}</p>
+            <code v-for="permission of role.permissions" :key="permission">{{ permission }}</code>
+            <span v-if="!role.permissions.length">No permissions assigned</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </AdminList>
 </template>

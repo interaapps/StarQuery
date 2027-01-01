@@ -1,14 +1,32 @@
 import type { AxiosInstance } from 'axios'
 import type {
   AdminApiKeyRecord,
-  AdminBootstrapPayload,
+  AdminRecords,
+  AdminOptions,
+  AdminSummary,
   AdminRoleRecord,
   AdminUserRecord,
 } from '@/types/admin'
 
-export async function fetchAdminBootstrap(client: AxiosInstance) {
-  const response = await client.get('/api/admin/bootstrap')
-  return response.data as AdminBootstrapPayload
+export async function fetchAdminPage<S extends keyof AdminRecords>(
+  client: AxiosInstance,
+  section: S,
+  params: { q?: string; page?: number; size?: number; filter?: string; roleId?: string },
+  signal?: AbortSignal,
+) {
+  const { data } = await client.get<{ records: AdminRecords[S][]; total: number }>(
+    '/api/admin/' + section,
+    { params, signal },
+  )
+  return data
+}
+
+export async function fetchAdminSummary(client: AxiosInstance) {
+  return (await client.get<AdminSummary>('/api/admin/summary')).data
+}
+
+export async function fetchAdminOptions(client: AxiosInstance) {
+  return (await client.get<AdminOptions>('/api/admin/options')).data
 }
 
 export async function createAdminRole(

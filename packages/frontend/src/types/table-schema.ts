@@ -21,6 +21,7 @@ export type TableSchemaSection = {
 
 export type TableColumnDraft = {
   id: string
+  referenceName?: string
   originalName?: string
   name: string
   type: string
@@ -74,6 +75,7 @@ export type TableTriggerDraft = {
 
 export type TableVirtualColumnDraft = {
   id: string
+  referenceName?: string
   originalName?: string
   name: string
   type: string
@@ -134,51 +136,55 @@ export const TABLE_SCHEMA_SECTIONS: TableSchemaSection[] = [
     id: 'columns',
     label: 'Columns',
     icon: 'ti ti-columns-3',
-    description: 'Base table fields and defaults',
+    description: 'Set data types, default values and constraints.',
   },
   {
     id: 'keys',
     label: 'Keys',
     icon: 'ti ti-key',
-    description: 'Primary and unique keys',
+    description: 'Choose one or more columns to identify a row or enforce uniqueness.',
   },
   {
     id: 'foreignKeys',
     label: 'Foreign keys',
     icon: 'ti ti-link',
-    description: 'Database-level relations',
+    description: 'Link local columns to matching columns in another table.',
   },
   {
     id: 'indexes',
     label: 'Indexes',
     icon: 'ti ti-bolt',
-    description: 'Secondary and unique indexes',
+    description: 'Speed up lookups and sorting by indexing frequently used columns.',
   },
   {
     id: 'checks',
     label: 'Checks',
     icon: 'ti ti-shield-check',
-    description: 'Constraint expressions',
+    description: 'Define conditions each row must satisfy.',
   },
   {
     id: 'triggers',
     label: 'Triggers',
     icon: 'ti ti-wave-sine',
-    description: 'Trigger definitions as SQL',
+    description: 'Run SQL automatically when a row is inserted, updated or deleted.',
   },
   {
     id: 'virtualColumns',
     label: 'Virtual columns',
-    icon: 'ti ti-sigma',
-    description: 'Generated or computed columns',
+    icon: 'ti ti-sum',
+    description: 'Calculate values from other columns using a SQL expression.',
   },
   {
     id: 'virtualForeignKeys',
     label: 'Virtual foreign keys',
     icon: 'ti ti-route',
-    description: 'App-level relations stored in datasource metadata',
+    description: 'Link records in StarQuery without adding a database constraint.',
   },
 ]
+
+export function parseColumns(value: string) {
+  return value.split(',').map((name) => name.trim()).filter(Boolean)
+}
 
 export function createDraftId(prefix: string) {
   return `${prefix}-${crypto.randomUUID()}`
@@ -275,30 +281,28 @@ export function createVirtualForeignKeyDraft(
   }
 }
 
-export function createDefaultTableSchema(): TableSchemaDraft {
+export function createDefaultTableSchema({
+  idType = 'INT',
+  textType = 'VARCHAR(255)',
+  identity = true,
+} = {}): TableSchemaDraft {
   return {
     name: '',
     columns: [
       createColumnDraft({
         name: 'id',
-        type: 'INT',
+        type: idType,
         nullable: false,
-        primaryKey: true,
-        autoIncrement: true,
+        primaryKey: identity,
+        autoIncrement: identity,
       }),
       createColumnDraft({
         name: 'name',
-        type: 'VARCHAR(255)',
+        type: textType,
         nullable: false,
       }),
     ],
-    keys: [
-      createKeyDraft({
-        name: 'pk_id',
-        type: 'primary',
-        columns: 'id',
-      }),
-    ],
+    keys: identity ? [createKeyDraft({ name: 'pk_id', type: 'primary', columns: 'id' })] : [],
     foreignKeys: [],
     indexes: [],
     checks: [],

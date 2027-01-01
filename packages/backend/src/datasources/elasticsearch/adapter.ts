@@ -1,8 +1,7 @@
 import { createRequire } from 'node:module'
 import type http from 'node:http'
 import type https from 'node:https'
-import type { Client } from '@elastic/elasticsearch'
-import type * as ElasticsearchNamespace from '@elastic/elasticsearch'
+import type * as ElasticsearchNamespace from '@elastic/elasticsearch' with { 'resolution-mode': 'require' }
 import type { ResourceBrowserItem, ResourceBrowserListing } from '../types.ts'
 import type { ResourceDataSourceAdapter, ResourceListOptions } from '../shared-resource/types.ts'
 import type { ResolvedNetworkTransport, TlsConfig } from '../shared/transport.ts'
@@ -31,6 +30,7 @@ export type ElasticsearchSearchResponse = {
   index: string
   tookMs: number | null
   total: number | null
+  aggregations?:unknown
   hits: ElasticsearchSearchHit[]
 }
 
@@ -73,7 +73,7 @@ function normalizeTotalHits(total: unknown) {
 
 export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
   private static readonly require = createRequire(import.meta.url)
-  private client!: Client
+  private client!: ElasticsearchNamespace.Client
   private agent?: http.Agent | https.Agent
 
   constructor(private readonly config: ElasticsearchConfig) {}
@@ -83,7 +83,7 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
   }
 
   async connect() {
-    const { Client } = this.loadElasticsearchModule()
+    const { Client, HttpConnection } = this.loadElasticsearchModule()
     const nodeUrl = new URL(this.config.node)
     const secure = nodeUrl.protocol === 'https:'
     if (!secure && isTlsEnabled(this.config.tls)) {
@@ -104,6 +104,9 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
     })
     this.client = new Client({
       node: this.config.node,
+      // Our transport supplies a Node http.Agent, not an Undici dispatcher.
+      Connection: HttpConnection,
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
       agent: () => this.agent,
       auth: this.config.apiKey
         ? { apiKey: this.config.apiKey }
@@ -141,6 +144,21 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
     throw new Error('Unsupported Elasticsearch resource path')
   }
 
+  async inspect(index: string) {
+    const [mapping, aliases, health, shards] = await Promise.allSettled([
+      this.client.indices.getMapping({ index }),
+      this.client.indices.getAlias({ index }),
+      this.client.cluster.health({ index }),
+      this.client.cat.shards({
+        index,
+        format: 'json',
+        h: ['index', 'shard', 'prirep', 'state', 'docs', 'store', 'node'],
+      }),
+    ])
+    const value = (entry: PromiseSettledResult<unknown>) =>
+      entry.status === 'fulfilled' ? unwrapElasticBody(entry.value as never) : null
+    return { mapping: value(mapping), aliases: value(aliases), health: value(health), shards: value(shards) }
+  }
   async searchIndex(index: string, request: Record<string, unknown>): Promise<ElasticsearchSearchResponse> {
     const response = await this.client.search({
       index,
@@ -154,6 +172,7 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
       index,
       tookMs: typeof body.took === 'number' ? body.took : null,
       total: normalizeTotalHits(hitsContainer.total),
+      aggregations: body.aggregations,
       hits: hits.map((hit) => ({
         id: String(hit._id ?? ''),
         index: String(hit._index ?? index),
@@ -188,10 +207,13 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
       }
     }
 
-    const response = await this.client.bulk({
-      refresh: 'wait_for',
-      operations,
-    })
+    const response = await this.client.bulk(
+      {
+        refresh: 'wait_for',
+        operations,
+      },
+      { headers: { 'content-type': 'application/x-ndjson' } },
+    )
     const body = unwrapElasticBody<Record<string, unknown>>(response as unknown as { body?: Record<string, unknown> })
     const items = Array.isArray(body.items) ? body.items : []
     const failedItem = items.find((item) =>
@@ -220,7 +242,8 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
       format: 'json',
       expand_wildcards: 'all',
     })
-    const rows = (response as { body?: Array<Record<string, unknown>> }).body ?? (response as Array<Record<string, unknown>>)
+    const rows =
+      (response as { body?: Array<Record<string, unknown>> }).body ?? (response as Array<Record<string, unknown>>)
 
     const items: ResourceBrowserItem[] = rows
       .map((row) => {
@@ -268,8 +291,11 @@ export class ElasticsearchResourceAdapter implements ResourceDataSourceAdapter {
       (mappingResponse as { body?: Record<string, unknown> }).body ??
       (mappingResponse as unknown as Record<string, unknown>)
     const searchBody =
-      (searchResponse as { body?: Record<string, unknown> }).body ?? (searchResponse as unknown as Record<string, unknown>)
-    const hits = ((searchBody.hits as Record<string, unknown> | undefined)?.hits as Array<Record<string, unknown>> | undefined) ?? []
+      (searchResponse as { body?: Record<string, unknown> }).body ??
+      (searchResponse as unknown as Record<string, unknown>)
+    const hits =
+      ((searchBody.hits as Record<string, unknown> | undefined)?.hits as Array<Record<string, unknown>> | undefined) ??
+      []
 
     return {
       path: index,

@@ -1,4 +1,4 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import {
@@ -8,40 +8,97 @@ import {
   deleteAdminApiKey,
   deleteAdminRole,
   deleteAdminUser,
-  fetchAdminBootstrap,
+  fetchAdminOptions,
+  fetchAdminSummary,
   updateAdminRole,
   updateAdminUser,
 } from '@/services/admin-api'
-import {
-  adminPermissionTargets,
-  projectDataSourcePermissionTargets,
-  projectPermissionTargets,
-} from '@/services/permissions'
+import { adminPermissionTargets } from '@/services/permissions'
 import { getErrorMessage } from '@/services/error-message'
 import { useAuthStore } from '@/stores/auth-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type {
   AdminApiKeyRecord,
-  AdminBootstrapPayload,
+  AdminOptions,
   AdminRoleRecord,
+  AdminSummary,
   AdminUserRecord,
   PermissionTemplate,
 } from '@/types/admin'
+import type { AxiosInstance } from 'axios'
+
+function permissionTemplates(options: AdminOptions): PermissionTemplate[] {
+  const templates = [
+    { label: 'Full access', value: '*' },
+    { label: 'Administration · Full access', value: 'admin.*' },
+    { label: 'Administration · View', value: 'admin.access:read' },
+    { label: 'Administration · Manage roles', value: 'admin.roles:write' },
+    { label: 'Administration · Manage users', value: 'admin.users:write' },
+    { label: 'Administration · Manage API keys', value: 'admin.apiKeys:write' },
+    { label: 'Create workspaces', value: 'project.create:write' },
+    { label: 'Manage all workspaces', value: 'project.manage.*:write' },
+    { label: 'Manage users in all workspaces', value: 'project.users.*:write' },
+  ]
+  function sources(label: string, project: string, id = '*') {
+    for (const access of ['read', 'write']) {
+      templates.push({
+        label: label + ' · ' + access,
+        value: `project.manage.${project}.datasources.${id}:${access}`,
+      })
+    }
+  }
+  sources('All datasources', '*')
+  const names = new Map(options.projects.map((p) => [p.id, p.name]))
+  for (const { id, name } of options.projects) {
+    templates.push(
+      { label: name + ' · View workspace', value: `project.view.${id}:read` },
+      { label: name + ' · Manage workspace', value: `project.manage.${id}:write` },
+      { label: name + ' · Manage users', value: `project.users.${id}:write` },
+    )
+    sources(name + ' / All datasources', id)
+    for (const [action, access] of [
+      ['view', 'read'],
+      ['query', 'read'],
+      ['query', 'write'],
+      ['manage', 'write'],
+      ['table.edit', 'write'],
+    ]) {
+      templates.push({
+        label: name + ' / ' + action + ' · ' + access,
+        value: `datasource.${action}.${id}.*:${access}`,
+      })
+    }
+  }
+  for (const source of options.dataSources) {
+    sources(names.get(source.projectId) + ' / ' + source.name, source.projectId, source.id)
+  }
+  return templates
+}
 
 export function useAdminView() {
-  const workspaceStore = useWorkspaceStore()
-  const authStore = useAuthStore()
+  const workspace = useWorkspaceStore()
+  const auth = useAuthStore()
   const toast = useToast()
   const confirm = useConfirm()
-
+  const summary = shallowRef<AdminSummary>()
+  const options = shallowRef<AdminOptions>({ roles: [], projects: [], dataSources: [] })
+  const templates = computed(() => permissionTemplates(options.value))
+  const error = ref('')
+  const revision = ref(0)
+  const saving = ref(false)
   const loading = ref(false)
-  const data = ref<AdminBootstrapPayload>({
-    users: [],
-    roles: [],
-    projects: [],
-    dataSources: [],
-    apiKeys: [],
-  })
+  const ready = computed(
+    () => workspace.hydrated && workspace.currentServer && !auth.loading && auth.canAccessAdmin,
+  )
+  const canManageRoles = computed(() =>
+    auth.hasPermission(adminPermissionTargets('roles', 'write')),
+  )
+  const canManageUsers = computed(() =>
+    auth.hasPermission(adminPermissionTargets('users', 'write')),
+  )
+  const canManageApiKeys = computed(() =>
+    auth.hasPermission(adminPermissionTargets('apiKeys', 'write')),
+  )
 
   const roleDialogVisible = ref(false)
   const userDialogVisible = ref(false)
@@ -52,374 +109,183 @@ export function useAdminView() {
   const apiKeyTargetUser = ref<AdminUserRecord | null>(null)
   const latestApiKey = ref<{ token: string; tokenPrefix: string; userName: string } | null>(null)
 
-  const canAccessAdmin = computed(() =>
-    authStore.hasPermission(adminPermissionTargets('access', 'read')),
-  )
-  const canManageRoles = computed(() =>
-    authStore.hasPermission(adminPermissionTargets('roles', 'write')),
-  )
-  const canManageUsers = computed(() =>
-    authStore.hasPermission(adminPermissionTargets('users', 'write')),
-  )
-  const canManageApiKeys = computed(() =>
-    authStore.hasPermission(adminPermissionTargets('apiKeys', 'write')),
-  )
-
-  const roleNameMap = computed(() => new Map(data.value.roles.map((role) => [role.id, role])))
-  const userNameMap = computed(() => new Map(data.value.users.map((user) => [user.id, user])))
-
-  const permissionTemplates = computed<PermissionTemplate[]>(() => {
-    const lastTarget = (targets: string[], fallback: string) =>
-      targets[targets.length - 1] ?? fallback
-    const helpers: PermissionTemplate[] = [
-      { label: 'Full access', value: '*' },
-      { label: 'Admin access', value: 'admin.*' },
-      { label: 'Workspace create', value: 'project.create:write' },
-      { label: 'Workspace manage all', value: 'project.manage.*:write' },
-      { label: 'Workspace users all', value: 'project.users.*:write' },
-      { label: 'Datasource access all (read)', value: 'project.manage.*.datasources.*:read' },
-      { label: 'Datasource access all (write)', value: 'project.manage.*.datasources.*:write' },
-    ]
-
-    for (const project of data.value.projects) {
-      helpers.push({
-        label: `${project.name} view`,
-        value: lastTarget(
-          projectPermissionTargets(project.id, 'view', 'read'),
-          `project.view.${project.id}:read`,
-        ),
-      })
-      helpers.push({
-        label: `${project.name} manage`,
-        value: lastTarget(
-          projectPermissionTargets(project.id, 'manage', 'write'),
-          `project.manage.${project.id}:write`,
-        ),
-      })
-      helpers.push({
-        label: `${project.name} users`,
-        value: lastTarget(
-          projectPermissionTargets(project.id, 'users', 'write'),
-          `project.users.${project.id}:write`,
-        ),
-      })
-      helpers.push({
-        label: `${project.name} datasources (read)`,
-        value: lastTarget(
-          projectDataSourcePermissionTargets(project.id, '*', 'read'),
-          `project.manage.${project.id}.datasources.*:read`,
-        ),
-      })
-      helpers.push({
-        label: `${project.name} datasources (write)`,
-        value: lastTarget(
-          projectDataSourcePermissionTargets(project.id, '*', 'write'),
-          `project.manage.${project.id}.datasources.*:write`,
-        ),
-      })
-
-      for (const source of data.value.dataSources.filter((entry) => entry.projectId === project.id)) {
-        helpers.push({
-          label: `${project.name} / ${source.name} datasource (read)`,
-          value: lastTarget(
-            projectDataSourcePermissionTargets(project.id, source.id, 'read'),
-            `project.manage.${project.id}.datasources.${source.id}:read`,
-          ),
-        })
-        helpers.push({
-          label: `${project.name} / ${source.name} datasource (write)`,
-          value: lastTarget(
-            projectDataSourcePermissionTargets(project.id, source.id, 'write'),
-            `project.manage.${project.id}.datasources.${source.id}:write`,
-          ),
-        })
-      }
+  async function refresh() {
+    const current = ++revision.value
+    error.value = ''
+    try {
+      const result = await fetchAdminSummary(await workspace.getClient())
+      if (current === revision.value) summary.value = result
+    } catch (e) {
+      if (current === revision.value)
+        error.value = getErrorMessage(e, 'Could not load administration.')
     }
-
-    return helpers.filter(
-      (helper, index, list) =>
-        list.findIndex((entry) => entry.label === helper.label && entry.value === helper.value) ===
-        index,
-    )
+  }
+  watch(
+    ready,
+    (value) => {
+      if (value) void refresh()
+    },
+    { immediate: true },
+  )
+  watch(latestApiKeyDialogVisible, (visible) => {
+    if (!visible) latestApiKey.value = null
   })
 
-  const loadBootstrap = async () => {
-    if (!canAccessAdmin.value) {
-      return
-    }
+  function showError(summary: string, e: unknown) {
+    toast.add({
+      severity: 'error',
+      summary,
+      detail: getErrorMessage(e, 'Please try again.'),
+      life: 4200,
+    })
+  }
 
+  async function openEditor(
+    ...[type, record]: ['user', AdminUserRecord?] | ['role', AdminRoleRecord?]
+  ) {
+    if (loading.value) return
     loading.value = true
     try {
-      const client = await workspaceStore.getClient()
-      data.value = await fetchAdminBootstrap(client)
+      options.value = await fetchAdminOptions(await workspace.getClient())
+      if (type === 'user') {
+        editingUser.value = record ?? null
+        userDialogVisible.value = true
+      } else {
+        editingRole.value = record ?? null
+        roleDialogVisible.value = true
+      }
+    } catch (e) {
+      showError('Could not load permission options', e)
     } finally {
       loading.value = false
     }
   }
 
-  const showErrorToast = (summary: string, error: unknown, fallback: string) => {
-    toast.add({
-      severity: 'error',
-      summary,
-      detail: getErrorMessage(error, fallback),
-      life: 3200,
-    })
-  }
-
-  const saveRole = async (payload: {
-    name: string
-    slug?: string
-    description?: string | null
-    permissions: string[]
-  }) => {
-    const editing = editingRole.value
-
-    try {
-      const client = await workspaceStore.getClient()
-      if (editing) {
-        await updateAdminRole(client, editing.id, payload)
-      } else {
-        await createAdminRole(client, payload)
-      }
-
-      roleDialogVisible.value = false
-      editingRole.value = null
-      await loadBootstrap()
-      toast.add({
-        severity: 'success',
-        summary: editing ? 'Role updated' : 'Role created',
-        detail: `${payload.name} is ready`,
-        life: 2200,
-      })
-    } catch (error) {
-      showErrorToast(
-        editing ? 'Role update failed' : 'Role creation failed',
-        error,
-        'The role could not be saved',
-      )
-    }
-  }
-
-  const saveUser = async (payload: {
-    email: string
-    name: string
-    password?: string
-    permissions: string[]
-    roleIds: string[]
-    disabled: boolean
-  }) => {
-    const editing = editingUser.value
-
-    try {
-      const client = await workspaceStore.getClient()
-      if (editing) {
-        await updateAdminUser(client, editing.id, payload)
-      } else {
-        if (!payload.password) {
-          throw new Error('A password is required for new users')
-        }
-
-        await createAdminUser(client, {
-          ...payload,
-          password: payload.password,
-        })
-      }
-
-      userDialogVisible.value = false
-      editingUser.value = null
-      await loadBootstrap()
-      toast.add({
-        severity: 'success',
-        summary: editing ? 'User updated' : 'User created',
-        detail: `${payload.name} is ready`,
-        life: 2200,
-      })
-    } catch (error) {
-      showErrorToast(
-        editing ? 'User update failed' : 'User creation failed',
-        error,
-        'The user could not be saved',
-      )
-    }
-  }
-
-  const removeRole = (role: AdminRoleRecord) => {
-    confirm.require({
-      header: 'Remove Role',
-      message: `Remove role ${role.name}?`,
-      acceptClass: 'p-button-danger',
-      accept: async () => {
-        try {
-          const client = await workspaceStore.getClient()
-          await deleteAdminRole(client, role.id)
-          await loadBootstrap()
-          toast.add({
-            severity: 'success',
-            summary: 'Role removed',
-            detail: `${role.name} was removed`,
-            life: 2200,
-          })
-        } catch (error) {
-          showErrorToast('Role removal failed', error, 'The role could not be removed')
-        }
-      },
-    })
-  }
-
-  const removeUser = (user: AdminUserRecord) => {
-    confirm.require({
-      header: 'Remove User',
-      message: `Remove user ${user.email}?`,
-      acceptClass: 'p-button-danger',
-      accept: async () => {
-        try {
-          const client = await workspaceStore.getClient()
-          await deleteAdminUser(client, user.id)
-          await loadBootstrap()
-          toast.add({
-            severity: 'success',
-            summary: 'User removed',
-            detail: `${user.email} was removed`,
-            life: 2200,
-          })
-        } catch (error) {
-          showErrorToast('User removal failed', error, 'The user could not be removed')
-        }
-      },
-    })
-  }
-
-  const createApiKey = async (payload: { name: string; expiresInDays?: number | null }) => {
-    if (!apiKeyTargetUser.value) {
-      return
-    }
-
-    try {
-      const client = await workspaceStore.getClient()
-      const response = await createAdminApiKey(client, apiKeyTargetUser.value.id, payload)
-      latestApiKey.value = {
-        token: response.token,
-        tokenPrefix: response.tokenPrefix,
-        userName: apiKeyTargetUser.value.name,
-      }
-      latestApiKeyDialogVisible.value = true
-      apiKeyDialogVisible.value = false
-      await loadBootstrap()
-      toast.add({
-        severity: 'success',
-        summary: 'API key created',
-        detail: `${payload.name} is ready`,
-        life: 2200,
-      })
-    } catch (error) {
-      showErrorToast('API key creation failed', error, 'The API key could not be created')
-    }
-  }
-
-  const removeApiKey = (apiKey: AdminApiKeyRecord) => {
-    confirm.require({
-      header: 'Remove API Key',
-      message: `Remove API key ${apiKey.name}?`,
-      acceptClass: 'p-button-danger',
-      accept: async () => {
-        try {
-          const client = await workspaceStore.getClient()
-          await deleteAdminApiKey(client, apiKey.id)
-          await loadBootstrap()
-          toast.add({
-            severity: 'success',
-            summary: 'API key removed',
-            detail: `${apiKey.name} was removed`,
-            life: 2200,
-          })
-        } catch (error) {
-          showErrorToast('API key removal failed', error, 'The API key could not be removed')
-        }
-      },
-    })
-  }
-
-  const openCreateRoleDialog = () => {
-    editingRole.value = null
-    roleDialogVisible.value = true
-  }
-
-  const openEditRoleDialog = (role: AdminRoleRecord) => {
-    editingRole.value = role
-    roleDialogVisible.value = true
-  }
-
-  const openCreateUserDialog = () => {
-    editingUser.value = null
-    userDialogVisible.value = true
-  }
-
-  const openEditUserDialog = (user: AdminUserRecord) => {
-    editingUser.value = user
-    userDialogVisible.value = true
-  }
-
-  const openApiKeyDialog = (user: AdminUserRecord) => {
+  function openApiKeyDialog(user: AdminUserRecord | null = null) {
     apiKeyTargetUser.value = user
     apiKeyDialogVisible.value = true
   }
 
-  const copyLatestApiKey = async () => {
-    if (!latestApiKey.value?.token || !navigator.clipboard) {
-      return
+  async function mutate(summary: string, operation: (client: AxiosInstance) => Promise<void>) {
+    if (saving.value) return
+    saving.value = true
+    try {
+      await operation(await workspace.getClient())
+      toast.add({ severity: 'success', summary, life: 2200 })
+      await refresh()
+    } catch (e) {
+      showError('Could not save changes', e)
+    } finally {
+      saving.value = false
     }
+  }
 
-    await navigator.clipboard.writeText(latestApiKey.value.token)
-    toast.add({
-      severity: 'success',
-      summary: 'Token copied',
-      detail: 'The API key token is now in your clipboard',
-      life: 1800,
+  function saveRole(payload: Parameters<typeof createAdminRole>[1]) {
+    const editing = editingRole.value
+    return mutate(editing ? 'Role updated' : 'Role created', async (client) => {
+      if (editing) await updateAdminRole(client, editing.id, payload)
+      else await createAdminRole(client, payload)
+      roleDialogVisible.value = false
     })
   }
 
-  const loadBootstrapWithFeedback = async () => {
+  function saveUser(payload: Parameters<typeof updateAdminUser>[2]) {
+    const editing = editingUser.value
+    return mutate(editing ? 'User updated' : 'User created', async (client) => {
+      if (editing) await updateAdminUser(client, editing.id, payload)
+      else if (payload.password)
+        await createAdminUser(client, { ...payload, password: payload.password })
+      else throw new Error('A password is required for new users')
+      userDialogVisible.value = false
+    })
+  }
+
+  function createApiKey(user: AdminUserRecord, payload: Parameters<typeof createAdminApiKey>[2]) {
+    return mutate('API key created', async (client) => {
+      const response = await createAdminApiKey(client, user.id, payload)
+      latestApiKey.value = {
+        token: response.token,
+        tokenPrefix: response.tokenPrefix,
+        userName: user.name,
+      }
+      apiKeyDialogVisible.value = false
+      latestApiKeyDialogVisible.value = true
+    })
+  }
+
+  async function copyLatestApiKey() {
+    if (!latestApiKey.value) return
     try {
-      await loadBootstrap()
-    } catch (error) {
-      showErrorToast('Admin bootstrap failed', error, 'The admin data could not be loaded')
+      await navigator.clipboard.writeText(latestApiKey.value.token)
+      toast.add({ severity: 'success', summary: 'Token copied', life: 1800 })
+    } catch (e) {
+      showError('Select the token and copy it manually', e)
     }
   }
 
-  onMounted(async () => {
-    await loadBootstrapWithFeedback()
-  })
+  function remove(
+    header: string,
+    message: string,
+    success: string,
+    operation: (client: AxiosInstance) => Promise<void>,
+  ) {
+    confirm.require({
+      header,
+      message,
+      acceptClass: 'p-button-danger',
+      rejectLabel: 'Cancel',
+      acceptLabel: header,
+      accept: () => mutate(success, operation),
+    })
+  }
 
   return {
-    apiKeyDialogVisible,
-    apiKeyTargetUser,
-    canAccessAdmin,
+    summary,
+    ready,
+    refresh,
+    revision,
+    error,
+    options,
+    templates,
+    loading,
+    saving,
     canManageApiKeys,
     canManageRoles,
     canManageUsers,
-    copyLatestApiKey,
-    createApiKey,
-    data,
+    roleDialogVisible,
+    userDialogVisible,
+    apiKeyDialogVisible,
+    latestApiKeyDialogVisible,
     editingRole,
     editingUser,
+    apiKeyTargetUser,
     latestApiKey,
-    latestApiKeyDialogVisible,
-    loadBootstrap,
+    openEditor,
     openApiKeyDialog,
-    openCreateRoleDialog,
-    openCreateUserDialog,
-    openEditRoleDialog,
-    openEditUserDialog,
-    permissionTemplates,
-    removeApiKey,
-    removeRole,
-    removeUser,
-    roleDialogVisible,
-    roleNameMap,
     saveRole,
     saveUser,
-    loading,
-    userDialogVisible,
-    userNameMap,
+    createApiKey,
+    copyLatestApiKey,
+    removeRole: (role: AdminRoleRecord) =>
+      remove(
+        'Delete role',
+        `Delete “${role.name}” and remove it from all users?`,
+        'Role deleted',
+        (client) => deleteAdminRole(client, role.id),
+      ),
+    removeUser: (user: AdminUserRecord) =>
+      remove(
+        'Delete user',
+        `Delete ${user.email} and all their API keys?`,
+        'User deleted',
+        (client) => deleteAdminUser(client, user.id),
+      ),
+    removeApiKey: (key: AdminApiKeyRecord) =>
+      remove(
+        'Revoke key',
+        `Revoke “${key.name}”? Clients using it will lose access immediately.`,
+        'API key revoked',
+        (client) => deleteAdminApiKey(client, key.id),
+      ),
   }
 }

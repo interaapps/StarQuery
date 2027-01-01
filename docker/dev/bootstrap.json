@@ -1,0 +1,71 @@
+{
+  "projects": [
+    {
+      "name": "Development",
+      "slug": "development",
+      "dataSources": [
+        {
+          "name": "MySQL",
+          "type": "mysql",
+          "config": {
+            "host": "mysql",
+            "tls": { "mode": "require" },
+            "database": "starquery",
+            "user": "starquery",
+            "password": { "$env": "DEV_PASSWORD" }
+          }
+        },
+        {
+          "name": "PostgreSQL",
+          "type": "postgres",
+          "config": {
+            "host": "postgres",
+            "database": "starquery",
+            "user": "starquery",
+            "password": { "$env": "DEV_PASSWORD" }
+          }
+        },
+        {
+          "name": "S3 (MinIO)",
+          "type": "s3",
+          "config": {
+            "endPoint": "minio",
+            "port": 9000,
+            "useSSL": false,
+            "pathStyle": true,
+            "accessKey": "starquery",
+            "secretKey": { "$env": "DEV_PASSWORD" }
+          }
+        },
+        {
+          "name": "Redis",
+          "type": "redis",
+          "config": { "host": "redis", "password": { "$env": "DEV_PASSWORD" } }
+        },
+        {
+          "name": "Elasticsearch",
+          "type": "elasticsearch",
+          "config": {
+            "node": "http://elasticsearch:9200",
+            "username": "elastic",
+            "password": { "$env": "DEV_PASSWORD" }
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "name": "Dev Admin",
+      "email": "admin@example.com",
+      "initialPassword": { "$env": "DEV_PASSWORD" },
+      "roles": ["admin"]
+    },
+    {
+      "name": "Dev Reader",
+      "email": "reader@example.com",
+      "initialPassword": { "$env": "DEV_PASSWORD" },
+      "access": [{ "project": "development", "level": "read" }]
+    }
+  ]
+}

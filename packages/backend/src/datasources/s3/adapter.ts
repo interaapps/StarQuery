@@ -147,13 +147,7 @@ export class S3ResourceAdapter implements ResourceDataSourceAdapter {
   }
 
   async deletePaths(paths: string[]): Promise<ResourceDeleteResult> {
-    const normalizedPaths = Array.from(
-      new Set(
-        paths
-          .map((path) => path.trim())
-          .filter(Boolean),
-      ),
-    )
+    const normalizedPaths = Array.from(new Set(paths.map((path) => path.trim()).filter(Boolean)))
 
     if (!normalizedPaths.length) {
       return {
@@ -172,15 +166,54 @@ export class S3ResourceAdapter implements ResourceDataSourceAdapter {
     }
   }
 
-  async downloadObject(path: string) {
+  async versions(path: string) {
+    const { bucket, objectKey, isContainer } = parseS3ResourcePath(path)
+    if (!bucket || !objectKey || isContainer) throw new Error('Select an object')
+    const versions = []
+    const stream = this.client.listObjects(bucket, objectKey, true, { IncludeVersion: true })
+    let truncated = false
+    try {
+      for await (const entry of stream) {
+        if (entry.name !== objectKey) break
+        if (versions.length === 100) {
+          truncated = true
+          break
+        }
+        versions.push({
+          versionId: String(entry.versionId ?? 'null'),
+          size: entry.size,
+          lastModified: entry.lastModified,
+          etag: entry.etag,
+          deleted: entry.isDeleteMarker === true,
+          latest: String(entry.isLatest) === 'true',
+        })
+      }
+    } finally {
+      stream.destroy()
+    }
+    return { versions, truncated }
+  }
+  async restore(path: string, versionId: string) {
+    const { bucket, objectKey, isContainer } = parseS3ResourcePath(path)
+    if (!bucket || !objectKey || isContainer || !versionId) throw new Error('Select an object version')
+    const state = await this.client.getBucketVersioning(bucket)
+    if (state.Status !== 'Enabled') throw new Error('Enable bucket versioning before restoring')
+    const { CopySourceOptions, CopyDestinationOptions } = this.loadMinioModule()
+    const target = { Bucket: bucket, Object: objectKey }
+    return this.client.copyObject(
+      new CopySourceOptions({ ...target, VersionID: versionId }),
+      new CopyDestinationOptions(target),
+    )
+  }
+  async downloadObject(path: string, versionId?: string) {
     const parsed = parseS3ResourcePath(path)
     if (!parsed.bucket || !parsed.objectKey || parsed.isContainer) {
       throw new Error('A full object path is required')
     }
 
     const [stat, stream] = await Promise.all([
-      this.client.statObject(parsed.bucket, parsed.objectKey),
-      this.client.getObject(parsed.bucket, parsed.objectKey),
+      this.client.statObject(parsed.bucket, parsed.objectKey, versionId ? { versionId } : {}),
+      this.client.getObject(parsed.bucket, parsed.objectKey, versionId ? { versionId } : {}),
     ])
 
     return {
@@ -241,7 +274,7 @@ export class S3ResourceAdapter implements ResourceDataSourceAdapter {
       page: {
         returned: Math.min(visibleBuckets.length, limit),
         hasMore,
-        nextCursor: hasMore ? nextCursorBucket[nextCursorBucket.length - 1]?.name ?? null : null,
+        nextCursor: hasMore ? (nextCursorBucket[nextCursorBucket.length - 1]?.name ?? null) : null,
       },
     }
   }

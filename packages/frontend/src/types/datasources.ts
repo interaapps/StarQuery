@@ -131,4 +131,5 @@ export type DataSourceBrowserTabData = {
   sourceName: string
   sourceType: DataSourceType
   path?: string
+  initialFilter?: string
 }

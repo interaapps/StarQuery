@@ -309,6 +309,7 @@ function getItemIcon(item: DataSourceResourceItem) {
     :source-icon="sourceIcon"
     :name="source.name"
     :action-icon="primaryActionIcon"
+    :action-label="canQuerySource ? 'Open console' : 'Open browser'"
     :action-disabled="!canBrowseSource && !canQuerySource"
     @toggle="toggleExpanded"
     @action="runPrimaryAction()"

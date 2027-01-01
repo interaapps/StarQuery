@@ -59,7 +59,7 @@ export function joinResourcePath(containerPath: string, name: string) {
 }
 
 export function resolveObjectStorageInitialState(path: string | undefined, defaultBucket?: string) {
-  const normalizedPath = trimSlashes(path ?? '')
+  const normalizedPath = (path ?? '').replace(/^\/+/, '')
   const fallbackContainer = trimSlashes(defaultBucket ?? '')
   const nextPath = normalizedPath || (fallbackContainer ? `${fallbackContainer}/` : '')
 

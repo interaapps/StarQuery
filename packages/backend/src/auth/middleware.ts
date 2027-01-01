@@ -60,7 +60,8 @@ export async function authenticateRequest(context: AppContext, req: Authenticate
     return req.auth
   }
 
-  if (tokenRecord.expiresAt && new Date(tokenRecord.expiresAt).getTime() < Date.now()) {
+  const expiresAt = tokenRecord.expiresAt === null ? Infinity : Date.parse(tokenRecord.expiresAt)
+  if (Number.isNaN(expiresAt) || expiresAt <= Date.now()) {
     await context.metaStore.deleteAuthToken(tokenRecord.id)
     req.auth = createAnonymousPrincipal()
     return req.auth

@@ -20,10 +20,10 @@ const props = withDefaults(
 )
 
 const columns = defineModel<SQLTableColumn[]>('columns', {
-  default: [],
+  default: () => [],
 })
 const rows = defineModel<SQLTableRowDraft[]>('rows', {
-  default: [],
+  default: () => [],
 })
 
 const extendedDataTable = useTemplateRef<typeof ExtendedDataTable>('extendedDataTable')

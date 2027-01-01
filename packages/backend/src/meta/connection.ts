@@ -4,6 +4,7 @@ import mysql from 'mysql2/promise'
 import { drizzle as drizzleMysql } from 'drizzle-orm/mysql2'
 import { drizzle as drizzleSqliteProxy } from 'drizzle-orm/sqlite-proxy'
 import type { AppConfig } from '../config/app-config.ts'
+import { createMysqlTlsOptions } from '../datasources/shared/transport.ts'
 import { loadSqliteDatabaseConstructor, type SqliteDatabaseLike } from '../shared/sqlite-driver.ts'
 import { mysqlMetaSchema } from './schema/mysql.ts'
 import { sqliteMetaSchema } from './schema/sqlite.ts'
@@ -114,8 +115,12 @@ async function createSqliteConnection(config: AppConfig): Promise<MetaDatabaseCo
 }
 
 async function createMySqlConnection(config: AppConfig): Promise<MetaDatabaseConnection> {
+  const { host, tlsMode } = config.metaStore.mysql
+  // Local MySQL images generate self-signed certificates on first start.
+  const local = ['127.0.0.1', '::1', 'localhost'].includes(host)
   const pool = mysql.createPool({
-    host: config.metaStore.mysql.host,
+    host,
+    ssl: createMysqlTlsOptions({ mode: tlsMode ?? (local ? 'require' : 'verify-full') }),
     port: config.metaStore.mysql.port,
     user: config.metaStore.mysql.user,
     password: config.metaStore.mysql.password,

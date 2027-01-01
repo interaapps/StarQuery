@@ -10,6 +10,7 @@ import type { AdminRoleRecord, PermissionTemplate } from '@/types/admin'
 const visible = defineModel<boolean>('visible', { required: true })
 const props = withDefaults(
   defineProps<{
+    saving: boolean
     mode?: 'create' | 'edit'
     initialValue?: AdminRoleRecord | null
     permissionTemplates?: PermissionTemplate[]
@@ -53,27 +54,52 @@ const submitLabel = computed(() => (props.mode === 'edit' ? 'Save role' : 'Creat
 </script>
 
 <template>
-  <Dialog v-model:visible="visible" modal :header="header" :style="{ width: '46rem' }">
+  <Dialog
+    v-model:visible="visible"
+    modal
+    :header="header"
+    :style="{ maxWidth: '95vw', width: '46rem' }"
+  >
     <div class="flex flex-col gap-4">
-      <div class="grid grid-cols-2 gap-4">
+      <div class="grid sm:grid-cols-2 gap-4">
         <div class="flex flex-col gap-2">
-          <label class="text-sm opacity-70">Name</label>
-          <InputText size="small" v-model="name" fluid placeholder="Readonly analyst" />
+          <label for="admin-role-name" class="text-sm opacity-70">Name</label>
+          <InputText
+            id="admin-role-name"
+            size="small"
+            v-model="name"
+            fluid
+            placeholder="Readonly analyst"
+          />
         </div>
 
         <div class="flex flex-col gap-2">
-          <label class="text-sm opacity-70">Slug</label>
-          <InputText size="small" v-model="slug" fluid placeholder="readonly-analyst" />
+          <label for="admin-role-slug" class="text-sm opacity-70">Slug</label>
+          <InputText
+            id="admin-role-slug"
+            size="small"
+            v-model="slug"
+            fluid
+            placeholder="readonly-analyst"
+          />
         </div>
       </div>
 
       <div class="flex flex-col gap-2">
-        <label class="text-sm opacity-70">Description</label>
-        <Textarea size="small" v-model="description" auto-resize fluid :rows="2" placeholder="Can query reporting datasources only" />
+        <label for="admin-role-description" class="text-sm opacity-70">Description</label>
+        <Textarea
+          id="admin-role-description"
+          size="small"
+          v-model="description"
+          auto-resize
+          fluid
+          :rows="2"
+          placeholder="Can query reporting datasources only"
+        />
       </div>
 
       <div class="flex flex-col gap-2">
-        <label class="text-sm opacity-70">Permission patterns</label>
+        <label class="text-sm opacity-70">Permissions</label>
         <PermissionPatternField
           v-model="permissions"
           :helpers="permissionTemplates"
@@ -81,9 +107,12 @@ const submitLabel = computed(() => (props.mode === 'edit' ? 'Save role' : 'Creat
         />
       </div>
 
-      <div class="flex justify-end">
-        <Button size="small"
+      <div class="flex justify-end gap-2">
+        <Button size="small" text severity="secondary" label="Cancel" @click="visible = false" />
+        <Button
+          size="small"
           :label="submitLabel"
+          :loading="saving"
           icon="ti ti-shield"
           :disabled="!name.trim()"
           @click="

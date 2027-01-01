@@ -1,43 +1,47 @@
-import type { CorsOptions } from 'cors'
+import cors from 'cors'
+import type { RequestHandler } from 'express'
 import type { AppConfig } from '../config/app-config.ts'
 
-function normalizeOrigin(value: string) {
+function webOrigin(value: string) {
   try {
-    return new URL(value).origin
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) ? url.origin : null
   } catch {
     return null
   }
 }
 
-export function createCorsOptions(config: AppConfig): CorsOptions {
-  if (config.mode === 'local') {
-    return {
-      origin: true,
-    }
+export function createOriginPolicy(config: AppConfig) {
+  const local = config.mode === 'local'
+  const origins = new Set(config.corsAllowedOrigins.map(webOrigin).filter(Boolean))
+  if (!local && config.publicUrl) origins.add(webOrigin(config.publicUrl))
+  const wildcard = !local && config.corsAllowedOrigins.includes('*')
+  const desktop = local && config.corsAllowedOrigins.includes('file://')
+
+  return (origin: string | undefined, host: string | undefined) => {
+    if (local && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host ?? '')) return false
+    if (origin === undefined || wildcard) return true
+    if (desktop && origin === 'file://') return true
+    if (!origin || webOrigin(origin) !== origin) return false
+    return origins.has(origin) || (local && origin === webOrigin(`http://${host}`))
   }
+}
 
-  const allowAnyOrigin = config.corsAllowedOrigins.some((origin) => origin.trim() === '*')
-  const allowedOrigins = new Set(
-    [
-      ...config.corsAllowedOrigins.map((origin) => normalizeOrigin(origin)).filter((origin): origin is string => Boolean(origin)),
-      ...(config.publicUrl ? [normalizeOrigin(config.publicUrl)] : []),
-    ].filter((origin): origin is string => Boolean(origin)),
-  )
+export function createCorsMiddleware(config: AppConfig): RequestHandler {
+  const allowed = createOriginPolicy(config)
+  const allowOrigin = cors({ origin: true })
 
-  return {
-    origin(origin, callback) {
-      if (allowAnyOrigin) {
-        callback(null, true)
-        return
-      }
+  return (req, res, next) => {
+    if (allowed(req.headers.origin, req.headers.host)) {
+      return allowOrigin(req, res, next)
+    }
 
-      if (!origin) {
-        callback(null, true)
-        return
-      }
+    // Omitting CORS headers alone still lets a browser submit a request.
+    if (config.mode === 'local') {
+      res.status(403).json({ error: 'Local server does not allow this host or origin' })
+      return
+    }
 
-      const normalizedOrigin = normalizeOrigin(origin)
-      callback(null, Boolean(normalizedOrigin && allowedOrigins.has(normalizedOrigin)))
-    },
+    next()
   }
 }

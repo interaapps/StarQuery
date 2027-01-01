@@ -47,7 +47,7 @@ const startOpenIdLogin = async () => {
 </script>
 
 <template>
-  <div class="h-full w-full flex items-center justify-center px-6 py-10 region-drag">
+  <div class="auth-page h-full w-full flex items-center justify-center px-6 py-10 region-drag">
     <div
       class="w-full max-w-[30rem] rounded-2xl border app-border bg-white/90 dark:bg-neutral-950/90 shadow-sm px-6 py-6 region-no-drag"
     >

@@ -14,14 +14,26 @@
   font-family: 'Plus Jakarta Sans Variable', sans-serif;
   --app-border-color: var(--color-neutral-200);
   --app-bg: #FFF;
+  --code-keyword: #92204f;
+  --code-name: #334155;
+  --code-string: #267044;
+  --code-number: #99500a;
+  --code-operator: #126679;
 }
 
 .dark {
   --app-border-color: var(--color-neutral-800);
   --app-bg: #121212;
+  --code-keyword: #ee8db5;
+  --code-name: #ccd5e2;
+  --code-string: #a4ca87;
+  --code-number: #e5c07b;
+  --code-operator: #76c1cd;
 }
 
 .electron-mac {
+  /* 12px on either side of the 60px window controls, plus the divider. */
+  --app-rail-width: 85px;
   font-family: system-ui;
 }
 
@@ -51,6 +63,11 @@
 
 .electron.electron-mac .app-left-rail {
   padding-top: 2rem;
+}
+
+.electron.electron-mac:not(.mobile) .app-left-rail {
+  /* Keep the logo and workspace buttons at their original size. */
+  padding-inline: 12.5px;
 }
 
 .electron.electron-mac .app-logo-link {

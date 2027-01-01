@@ -2,7 +2,6 @@ import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router
 import HomeView from '../views/HomeView.vue'
 import LoginView from '../views/LoginView.vue'
 import OnboardingView from '../views/OnboardingView.vue'
-import AdminView from '../views/AdminView.vue'
 
 function createAppHistory() {
   if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
@@ -45,12 +44,12 @@ const router = createRouter({
       component: OnboardingView,
     },
     {
-      path: '/admin',
+      path: '/admin/:section(users|roles|api-keys|bootstrap)?',
       name: 'admin',
       meta: {
         hideSidebar: true,
       },
-      component: AdminView,
+      component: () => import('../views/AdminView.vue'),
     },
   ],
 })

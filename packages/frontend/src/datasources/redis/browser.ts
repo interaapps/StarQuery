@@ -66,6 +66,8 @@ export function buildRedisListingTable(listing: DataSourceResourceListing): Redi
   const records = listing.items.map((item) => ({
     key: item.name,
     type: item.description ?? item.metadata?.type ?? '',
+    ttl: '',
+    bytes: item.metadata?.bytes ?? null,
     path: item.path,
   }))
   const { columns, rows } = buildRowsFromRecords(records, 'redis-key')

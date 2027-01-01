@@ -10,7 +10,7 @@ import {
   tableRef,
 } from '@/datasources/shared-sql/schema/utils'
 
-function buildSqliteColumnDefinition(column: TableColumnDraft | SQLEditTableColumnDraft) {
+function buildSqliteColumnDefinition(column: TableColumnDraft | SQLEditTableColumnDraft, inlineKeyName?: string) {
   if (!normalizeName(column.name)) {
     throw new Error('Columns require a name')
   }
@@ -20,7 +20,8 @@ function buildSqliteColumnDefinition(column: TableColumnDraft | SQLEditTableColu
   }
 
   if (column.autoIncrement && column.primaryKey) {
-    return `${quoteSqlIdentifier(column.name, 'sqlite')} INTEGER PRIMARY KEY AUTOINCREMENT`
+    const constraint = inlineKeyName ? ` CONSTRAINT ${quoteSqlIdentifier(inlineKeyName, 'sqlite')}` : ''
+    return `${quoteSqlIdentifier(column.name, 'sqlite')} INTEGER${constraint} PRIMARY KEY AUTOINCREMENT`
   }
 
   const parts = [quoteSqlIdentifier(column.name, 'sqlite'), column.type.trim()]
@@ -70,8 +71,8 @@ export const sqliteTableSchemaDialect = defineSqlTableSchemaDialect({
   getVirtualColumnStorage() {
     return 'virtual'
   },
-  buildColumnDefinition(column) {
-    return buildSqliteColumnDefinition(column as TableColumnDraft)
+  buildColumnDefinition(column, inlineKeyName) {
+    return buildSqliteColumnDefinition(column, inlineKeyName)
   },
   buildVirtualColumnDefinition(column) {
     if (!normalizeName(column.name)) {
@@ -90,6 +91,7 @@ export const sqliteTableSchemaDialect = defineSqlTableSchemaDialect({
       quoteSqlIdentifier(column.name, 'sqlite'),
       column.type.trim(),
       `GENERATED ALWAYS AS (${column.expression.trim()}) ${column.storage.toUpperCase()}`,
+      ...(column.nullable ? [] : ['NOT NULL']),
     ].join(' ')
   },
   buildKeyDefinition(key) {

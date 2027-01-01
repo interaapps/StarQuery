@@ -12,10 +12,24 @@
       "electron-winstaller",
       "esbuild",
       "sharp"
-    ]
+    ],
+    "overrides": {
+      "vitepress>vite": "6.4.6",
+      "mermaid>katex": "0.19.8",
+      "minio>stream-json": "3.9.1",
+      "minio>query-string": "10.0.1",
+      "@electron/packager>extract-zip": "npm:@electron-internal/extract-zip@1.0.11",
+      "tar@6": "^8.2.1",
+      "external-editor>tmp": "0.2.7",
+      "minimatch@9": "11.0.33",
+      "@esbuild-kit/core-utils>esbuild": "0.25.12"
+    },
+    "patchedDependencies": {
+      "minio@8.0.7": "patches/minio@8.0.7.patch"
+    }
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "pnpm --filter backend --filter frontend --filter ./packages/electron --no-bail test",
     "docs:dev": "pnpm --dir docs dev",
     "docs:build": "pnpm --dir docs build",
     "docs:preview": "pnpm --dir docs preview"

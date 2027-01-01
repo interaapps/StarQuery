@@ -40,14 +40,6 @@
     --vp-c-border: #e5e5e5;
     --vp-c-divider: #e5e5e5;
 
-    --vp-home-hero-name-color: transparent;
-    --vp-home-hero-name-background: linear-gradient(135deg, #d63472 0%, #701b3c 100%);
-    --vp-home-hero-image-background-image:
-      radial-gradient(circle at 20% 20%, rgba(214, 52, 114, 0.25), transparent 40%),
-      radial-gradient(circle at 80% 30%, rgba(112, 27, 60, 0.16), transparent 42%),
-      linear-gradient(135deg, rgba(214, 52, 114, 0.12), rgba(112, 27, 60, 0.06));
-    --vp-home-hero-image-filter: blur(48px);
-
     --color-primary: #d63472;
   }
 
@@ -63,11 +55,6 @@
 
     --vp-c-border: #262626;
     --vp-c-divider: #262626;
-
-    --vp-home-hero-image-background-image:
-      radial-gradient(circle at 20% 20%, rgba(214, 52, 114, 0.22), transparent 40%),
-      radial-gradient(circle at 80% 30%, rgba(112, 27, 60, 0.22), transparent 42%),
-      linear-gradient(135deg, rgba(214, 52, 114, 0.14), rgba(112, 27, 60, 0.08));
   }
 
   html {
@@ -76,21 +63,6 @@
 
   body {
     letter-spacing: -0.01em;
-  }
-
-  .VPHome {
-    max-width: 1600px;
-    margin: 0 auto;
-  }
-
-  .VPHome .container,
-  .VPHome .main {
-    max-width: 1440px !important;
-  }
-
-  .VPHome .VPHomeHero .container,
-  .VPHome .VPHomeFeatures .container {
-    max-width: 1440px !important;
   }
 
   .VPNavBar {
@@ -116,88 +88,6 @@
     background: color-mix(in srgb, var(--vp-c-bg) 92%, transparent);
   }
 
-  .VPFeature {
-    border: 1px solid var(--vp-c-border);
-    border-radius: 22px;
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--vp-c-bg) 94%, transparent), var(--vp-c-bg-soft));
-  }
-
-  .VPFeature .icon {
-    border-radius: 16px;
-    background: var(--vp-c-brand-soft);
-  }
-
-  .VPHero .name {
-    letter-spacing: -0.04em;
-  }
-
-  .VPHero .text {
-    max-width: 10ch;
-    letter-spacing: -0.04em;
-  }
-
-  .VPHero .tagline {
-    max-width: 42rem;
-    color: var(--vp-c-default-2);
-  }
-
-  .VPHero.has-image .image {
-    flex: 0 1 min(760px, 56vw);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    align-self: center;
-    min-height: 0;
-  }
-
-  .VPHero.has-image .image-container {
-    width: min(760px, 56vw);
-    height: auto !important;
-    max-width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    min-height: 0;
-  }
-
-  .VPHero.has-image .image-bg {
-    display: none;
-    inset: auto;
-    width: min(760px, 56vw);
-    height: min(520px, 70%);
-    border-radius: 32px;
-  }
-
-  .VPHero.has-image .image-src {
-    display: block;
-    margin: 0 auto;
-    width: 100%;
-    max-width: none;
-    height: auto;
-    max-height: none;
-    object-fit: contain;
-    filter: drop-shadow(0 30px 80px rgba(17, 24, 39, 0.14));
-  }
-
-  @media (max-width: 960px) {
-    .VPHero.has-image .image,
-    .VPHero.has-image .image-container,
-    .VPHero.has-image .image-bg {
-      width: 100%;
-    }
-
-    .VPHero.has-image .image-src {
-      border-radius: 20px;
-    }
-  }
-
-  .VPButton.brand {
-    border-color: transparent;
-    box-shadow: 0 16px 40px rgba(214, 52, 114, 0.18);
-  }
-
   .vp-doc h1,
   .vp-doc h2,
   .vp-doc h3,
@@ -214,8 +104,14 @@
     border-radius: 18px;
   }
 
+  .vp-doc img[src*="/screenshots/"] {
+    background-color: #17171a;
+    border-radius: 10px;
+  }
+
   .vp-doc table {
-    display: table;
+    display: block;
+    overflow-x: auto;
     width: 100%;
     border-collapse: collapse;
     border-spacing: 0;
@@ -251,13 +147,5 @@
 
   .starquery-muted {
     color: var(--vp-c-default-2);
-  }
-
-  .in-vue-codeblock pre {
-    padding: 1rem;
-    border: 1px solid var(--vp-c-border);
-    border-radius: 18px;
-    overflow: auto;
-    user-select: all;
   }
 }

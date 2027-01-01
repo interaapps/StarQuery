@@ -22,7 +22,7 @@ export const mongodbDataSourceModule = {
       tls: true,
     },
   },
-  secretFields: ['password', ...getTransportSecretFields({ ssh: true, tls: true })],
+  secretFields: ['uri', 'password', ...getTransportSecretFields({ ssh: true, tls: true })],
   normalizeConfig(config) {
     const uri = optionalString(config, 'uri')
     const defaultTlsEnabled = Boolean(uri?.trim() && /^mongodb\+srv:\/\//i.test(uri.trim()))

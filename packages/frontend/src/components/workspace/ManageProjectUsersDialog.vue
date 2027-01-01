@@ -115,7 +115,7 @@ watch(
     :style="{ width: '44rem' }"
   >
     <div class="flex flex-col gap-4">
-      <div class="rounded-xl border app-border p-3 flex items-end gap-3">
+      <div class="member-form rounded-xl border app-border p-3 flex items-end gap-3">
         <div class="flex-1 flex flex-col gap-2">
           <label class="text-sm opacity-70">Add user</label>
           <Select size="small"
@@ -181,7 +181,7 @@ watch(
           <div
             v-for="user of activeMembers"
             :key="user.id"
-            class="rounded-xl border app-border px-3 py-3 flex items-center gap-3"
+            class="member-row rounded-xl border app-border px-3 py-3 flex items-center gap-3"
           >
             <div class="flex-1 min-w-0">
               <div class="font-medium truncate">{{ user.name }}</div>

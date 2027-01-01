@@ -4,7 +4,7 @@ import type { DataSourceRecord } from '../types.ts'
 import type { MetaRepositoryContext } from './context.ts'
 import { nowForDriver, parseJsonObject } from '../utils.ts'
 
-function mapDataSourceRow(row: Record<string, unknown>): DataSourceRecord {
+export function mapDataSourceRow(row: Record<string, unknown>): DataSourceRecord {
   return {
     id: String(row.id),
     projectId: String(row.projectId),

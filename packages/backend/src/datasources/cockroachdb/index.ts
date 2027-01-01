@@ -39,6 +39,6 @@ export const cockroachDbDataSourceModule = {
     return resolveTcpTransportConfig(config as never, context)
   },
   createSqlAdapter(config) {
-    return new PostgresAdapter(config as never)
+    return new PostgresAdapter({ ...config, cockroach: true } as never)
   },
 } satisfies DataSourceModule

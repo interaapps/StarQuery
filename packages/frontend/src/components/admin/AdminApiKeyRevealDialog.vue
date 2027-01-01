@@ -15,15 +15,18 @@ defineEmits<{
 </script>
 
 <template>
-  <Dialog v-model:visible="visible" modal header="API Key Created" :style="{ width: '38rem' }">
+  <Dialog
+    v-model:visible="visible"
+    modal
+    header="API Key Created"
+    :style="{ width: '38rem', maxWidth: '95vw' }"
+  >
     <div v-if="apiKey" class="flex flex-col gap-4">
       <Message severity="success">
         This token is shown only once for {{ apiKey.userName }}.
       </Message>
 
-      <div
-        class="rounded-xl border app-border bg-neutral-500/5 px-3 py-3 mono text-sm break-all"
-      >
+      <div class="rounded-xl border app-border bg-neutral-500/5 px-3 py-3 mono text-sm break-all">
         {{ apiKey.token }}
       </div>
 

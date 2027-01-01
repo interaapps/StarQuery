@@ -40,13 +40,12 @@ export class CassandraSqlAdapter extends QueryOnlySqlAdapter {
         port: transport?.connectPort ?? this.config.port,
       },
       keyspace: this.config.database,
-      credentials:
-        this.config.user
-          ? {
-              username: this.config.user,
-              password: this.config.password ?? '',
-            }
-          : undefined,
+      credentials: this.config.user
+        ? {
+            username: this.config.user,
+            password: this.config.password ?? '',
+          }
+        : undefined,
       sslOptions: createNodeTlsOptions(this.config.tls, transport?.serverHost ?? this.config.host),
     })
 
@@ -57,8 +56,8 @@ export class CassandraSqlAdapter extends QueryOnlySqlAdapter {
     await this.client?.shutdown()
   }
 
-  async execute(sqlText: string): Promise<QueryResult> {
-    const result = await this.client.execute(sqlText)
+  async execute(sqlText: string, params: unknown[] = []): Promise<QueryResult> {
+    const result = await this.client.execute(sqlText, params, { prepare: !!params.length })
     const rows = result.rows.map((row) => ({ ...row }))
 
     if (rows.length || result.columns?.length) {

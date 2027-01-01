@@ -8,7 +8,6 @@ import type {
 } from '../../adapters/database/sql/default-sql-adapter/DefaultSQLAdapter.ts'
 import { assertIdentifier } from '../../adapters/database/sql/shared/identifier.ts'
 import { normalizeWhereClause } from '../../adapters/database/sql/shared/where-clause.ts'
-import { createSelectResultFromRows } from '../shared-sql/query-only-adapter.ts'
 import { ParameterizedSqlAdapter } from '../shared-sql/parameterized-adapter.ts'
 import type { DuckDBInstance } from '@duckdb/node-api'
 
@@ -62,7 +61,8 @@ export class DuckDbSqlAdapter extends ParameterizedSqlAdapter {
   }
 
   protected async runStatement(sqlText: string, params: unknown[] = []) {
-    await this.connection.run(sqlText, params.map((value) => this.normalizeBindingValue(value)) as never)
+    const result = await this.connection.run(sqlText, params.map((value) => this.normalizeBindingValue(value)) as never)
+    return result.rowsChanged
   }
 
   private async queryRows<T extends Record<string, unknown>>(sqlText: string, params: unknown[] = []) {
@@ -70,7 +70,7 @@ export class DuckDbSqlAdapter extends ParameterizedSqlAdapter {
       sqlText,
       params.map((value) => this.normalizeBindingValue(value)) as never,
     )
-    return reader.getRowObjectsJS() as T[]
+    return reader.getRowObjectsJson() as T[]
   }
 
   private loadDuckDbModule(): DuckDbModule {
@@ -85,6 +85,7 @@ export class DuckDbSqlAdapter extends ParameterizedSqlAdapter {
 
   async close() {
     this.connection?.closeSync()
+    this.instance?.closeSync()
   }
 
   async getTables() {
@@ -104,9 +105,7 @@ export class DuckDbSqlAdapter extends ParameterizedSqlAdapter {
   async getTableDetails(table: string): Promise<SQLTableDetails> {
     assertIdentifier(table)
 
-    const rows = await this.queryRows<DuckDbTableInfoRow>(
-      `PRAGMA table_info(${this.quoteIdentifier(table)})`,
-    )
+    const rows = await this.queryRows<DuckDbTableInfoRow>(`PRAGMA table_info(${this.quoteIdentifier(table)})`)
 
     if (!rows.length) {
       throw new Error(`Table ${table} was not found`)
@@ -142,7 +141,7 @@ export class DuckDbSqlAdapter extends ParameterizedSqlAdapter {
     const sortBy =
       input.sortBy && details.columns.find((column) => column.name === input.sortBy)
         ? input.sortBy
-        : details.primaryKeys[0] ?? details.columns[0]?.name
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const fromSql = `FROM ${this.getQualifiedTableName(input.table)}${whereClause ? ` WHERE ${whereClause}` : ''}`
@@ -170,12 +169,15 @@ export class DuckDbSqlAdapter extends ParameterizedSqlAdapter {
     }
   }
 
-  async execute(sqlText: string): Promise<QueryResult> {
-    const reader = await this.connection.runAndReadAll(sqlText)
-    const rows = reader.getRowObjectsJS() as Record<string, unknown>[]
-
-    if (rows.length || reader.columnCount > 0) {
-      return createSelectResultFromRows(rows)
+  async cancelQuery() {
+    this.connection.interrupt()
+  }
+  async execute(sqlText: string, params: unknown[] = []): Promise<QueryResult> {
+    const reader = await this.connection.runAndReadAll(sqlText, params as never[])
+    const { ResultReturnType } = this.loadDuckDbModule()
+    if (reader.returnType === ResultReturnType.QUERY_RESULT) {
+      // The driver's JSON conversion preserves BIGINTs and nested values as strings where needed.
+      return { type: 'SELECT', columns: reader.deduplicatedColumnNames(), rows: reader.getRowObjectsJson() }
     }
 
     return {

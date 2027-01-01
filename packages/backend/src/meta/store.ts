@@ -1,7 +1,10 @@
+import { workflowRepository } from './repositories/workflows.ts'
+import { interfaceRepository } from './repositories/interfaces.ts'
+import { adminRepository } from './repositories/admin-repository.ts'
+import { savedSqlRepository } from './repositories/saved-sql-repository.ts'
 import type { AppConfig } from '../config/app-config.ts'
-import { applyMetaBootstrapConfig } from './bootstrap.ts'
+import { initializeMetaContent } from './bootstrap.ts'
 import { createMetaDatabaseConnection, type MetaDatabaseConnection } from './connection.ts'
-import { ensureDefaultMetaContent } from './default-content.ts'
 import { runMetaMigrations } from './migration-runner.ts'
 import {
   createAuthToken,
@@ -37,10 +40,12 @@ import {
   deleteUser,
   getRoleById,
   getRoleBySlug,
+  getRolesByIds,
   getUserByEmail,
   getUserByExternalSubject,
   getUserById,
   getUserWithRoles,
+  linkOpenIdUser,
   listRoles,
   listUserRoleIds,
   listUsers,
@@ -60,9 +65,18 @@ import type {
 } from './types.ts'
 
 export class MetaStore {
+  bootstrapSummary: { users: number; roles: number; projects: number; dataSources: number; apiKeys: number } | null = null
   private connection: MetaDatabaseConnection | null = null
 
   constructor(private readonly config: AppConfig) {}
+
+  workflows(projectId: string) {
+    return workflowRepository(this.getConnection(), projectId)
+  }
+
+  interfaces(projectId: string) {
+    return interfaceRepository(this.getConnection(), projectId)
+  }
 
   private getConnection() {
     if (!this.connection) {
@@ -72,7 +86,7 @@ export class MetaStore {
     return this.connection
   }
 
-  async initialize() {
+  async initialize(bootstrap: BootstrapConfig | null = null) {
     if (this.connection) {
       return
     }
@@ -82,7 +96,14 @@ export class MetaStore {
 
     try {
       await this.runMigrations()
-      await ensureDefaultMetaContent(this.config, connection)
+      await initializeMetaContent(this.config, connection, bootstrap)
+      this.bootstrapSummary = bootstrap ? {
+        users: bootstrap.users?.length ?? 0,
+        roles: bootstrap.roles?.length ?? 0,
+        projects: bootstrap.projects?.length ?? 0,
+        dataSources: bootstrap.projects?.reduce((n, p) => n + (p.dataSources?.length ?? 0), 0) ?? 0,
+        apiKeys: bootstrap.users?.reduce((n, u) => n + (u.apiKeys?.length ?? 0), 0) ?? 0,
+      } : null
     } catch (error) {
       await this.close().catch(() => {})
       throw error
@@ -99,12 +120,12 @@ export class MetaStore {
     await connection.close()
   }
 
-  async applyBootstrapConfig(bootstrapConfig: BootstrapConfig) {
-    await applyMetaBootstrapConfig(this.config, this.getConnection(), bootstrapConfig)
-  }
-
   private async runMigrations() {
     await runMetaMigrations(this.getConnection())
+  }
+
+  admin() {
+    return adminRepository(this.getConnection())
   }
 
   async countUsers() {
@@ -127,6 +148,10 @@ export class MetaStore {
     return getUserByExternalSubject(this.getConnection(), authProvider, externalSubject)
   }
 
+  async linkOpenIdUser(userId: string, email: string, subject: string, name: string) {
+    return linkOpenIdUser(this.getConnection(), userId, email, subject, name)
+  }
+
   async createUser(input: Parameters<typeof createUser>[1]): Promise<UserRecord> {
     return createUser(this.getConnection(), input)
   }
@@ -145,6 +170,10 @@ export class MetaStore {
 
   async getRoleById(roleId: string) {
     return getRoleById(this.getConnection(), roleId)
+  }
+
+  async getRolesByIds(ids: string[]) {
+    return getRolesByIds(this.getConnection(), ids)
   }
 
   async getRoleBySlug(slug: string) {
@@ -233,6 +262,10 @@ export class MetaStore {
 
   async deleteProject(projectId: string) {
     return deleteProject(this.getConnection(), projectId)
+  }
+
+  savedSql(sourceId: string, userId: string | null) {
+    return savedSqlRepository(this.getConnection(), sourceId, userId)
   }
 
   async listDataSources(projectId: string): Promise<DataSourceRecord[]> {

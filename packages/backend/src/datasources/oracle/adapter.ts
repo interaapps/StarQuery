@@ -188,7 +188,7 @@ export class OracleSqlAdapter extends QueryOnlySqlAdapter {
     const sortBy =
       input.sortBy && details.columns.find((column) => column.name === input.sortBy)
         ? input.sortBy
-        : details.primaryKeys[0] ?? details.columns[0]?.name
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const whereSql = whereClause ? ` WHERE ${whereClause}` : ''
@@ -221,12 +221,19 @@ export class OracleSqlAdapter extends QueryOnlySqlAdapter {
     }
   }
 
-  async execute(sqlText: string): Promise<QueryResult> {
+  async cancelQuery() {
+    await this.connection.break()
+  }
+  async execute(sqlText: string, params: unknown[] = []): Promise<QueryResult> {
     const oracleDb = this.loadOracleDbModule()
-    const result = await this.connection.execute<Record<string, unknown>>(sqlText, [], {
-      outFormat: oracleDb.OUT_FORMAT_OBJECT,
-      autoCommit: true,
-    })
+    const result = await this.connection.execute<Record<string, unknown>>(
+      sqlText,
+      params.map((v) => (typeof v === 'boolean' ? Number(v) : v)) as never[],
+      {
+        outFormat: oracleDb.OUT_FORMAT_OBJECT,
+        autoCommit: true,
+      },
+    )
 
     if (Array.isArray(result.rows)) {
       return createSelectResultFromRows(result.rows as Record<string, unknown>[])

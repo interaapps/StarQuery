@@ -2,6 +2,7 @@
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
+import { REDACTED_SECRET_VALUE } from '@/datasources/registry'
 import TransportConfigSections from '@/datasources/shared/TransportConfigSections.vue'
 import type { SshTunnelConfig, TlsConfig } from '@/datasources/shared/transport'
 
@@ -25,7 +26,19 @@ const config = defineModel<{
 <template>
   <div class="flex flex-col gap-2">
     <label class="text-sm opacity-70">MongoDB URI</label>
-    <InputText size="small" v-model="config.uri" fluid placeholder="mongodb://localhost:27017/admin" />
+    <div v-if="config.uri === REDACTED_SECRET_VALUE" class="flex items-center justify-between gap-2 text-sm">
+      <span>Using saved URI</span>
+      <button type="button" class="underline" @click="config.uri = ''">Replace or use host and port</button>
+    </div>
+    <Password
+      v-else
+      size="small"
+      v-model="config.uri"
+      fluid
+      toggle-mask
+      :feedback="false"
+      placeholder="mongodb://localhost:27017/admin"
+    />
   </div>
 
   <div class="grid grid-cols-2 gap-3">

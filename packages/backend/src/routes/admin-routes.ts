@@ -1,36 +1,82 @@
-import type { Express } from 'express'
+import type { Express, Response } from 'express'
 import type { AppContext } from '../app-context.ts'
-import { adminPermissionTargets, hasAnyPermission } from '../auth/permissions.ts'
+import { isEnabledAdmin } from '../auth/admin-access.ts'
+import { z } from 'zod'
+import { adminPermissionTargets } from '../auth/permissions.ts'
 import { createPasswordHash } from '../auth/passwords.ts'
 import type { AuthenticatedRequest } from '../auth/request.ts'
 import { serializeAuthToken, serializeRole, serializeUser } from '../auth/serializers.ts'
 import { requireAdminAccess, requirePermission } from '../auth/middleware.ts'
 import { createRawAuthToken } from '../auth/tokens.ts'
-import type { RoleRecord, UserWithRolesRecord } from '../meta/types.ts'
+import type { UserWithRolesRecord } from '../meta/types.ts'
+import { toSlug } from '../meta/utils.ts'
 import { sanitizeDataSourceRecord } from '../datasources/shared/secrets.ts'
 
-function userHasAdminAccess(user: UserWithRolesRecord, rolesOverride = user.roles, permissionsOverride = user.permissions) {
-  return hasAnyPermission(
-    Array.from(new Set([...permissionsOverride, ...rolesOverride.flatMap((role) => role.permissions)])),
-    adminPermissionTargets('access', 'read'),
-  )
-}
-
-async function listUsersWithRoles(context: AppContext) {
-  const users = await context.metaStore.listUsers()
-  return (await Promise.all(users.map((user) => context.metaStore.getUserWithRoles(user.id)))).filter(
-    (user): user is UserWithRolesRecord => Boolean(user),
-  )
-}
-
-function assertAdminUserRemains(users: UserWithRolesRecord[]) {
-  const remainingAdmins = users.filter((user) => !user.disabled && userHasAdminAccess(user))
-  if (remainingAdmins.length === 0) {
-    throw new Error('At least one enabled admin user must remain')
-  }
-}
+const pageQuery = z.object({
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  size: z.coerce.number().int().min(1).max(100).default(20),
+  q: z.string().trim().max(255).default(''),
+  filter: z.string().max(32).default(''),
+  roleId: z.string().max(36).optional(),
+})
 
 export function registerAdminRoutes(app: Express, context: AppContext) {
+  const { metaStore } = context
+  async function adminRemains(res: Response, afterChange: (user: UserWithRolesRecord) => UserWithRolesRecord | null) {
+    if (!context.config.auth.enabled) return true
+    const remains = await metaStore.admin().someUser((user) => {
+      const next = afterChange(user)
+      return next && isEnabledAdmin(next)
+    })
+    if (!remains) res.status(400).json({ error: 'At least one enabled admin user must remain' })
+    return remains
+  }
+
+  app.get('/api/admin/summary', async (req, res) => {
+    if (!requireAdminAccess(req as AuthenticatedRequest, res)) return
+    res.json({ ...(await metaStore.admin().summary()), bootstrap: metaStore.bootstrapSummary })
+  })
+
+  app.get('/api/admin/options', async (req, res) => {
+    if (!requireAdminAccess(req as AuthenticatedRequest, res)) return
+    res.json(await metaStore.admin().options())
+  })
+
+  for (const section of ['users', 'roles', 'api-keys'] as const) {
+    app.get('/api/admin/' + section, async (req, res) => {
+      if (!requireAdminAccess(req as AuthenticatedRequest, res)) return
+      const query = pageQuery.safeParse(req.query)
+      if (!query.success) {
+        res.status(400).json({ error: 'Invalid search or page parameters' })
+        return
+      }
+      const admin = metaStore.admin()
+      if (section === 'users') {
+        const { records, total } = await admin.users(query.data)
+        res.json({
+          total,
+          records: records.map((user) => ({
+            ...serializeUser(user),
+            roles: user.roles.map(({ id, slug, name }) => ({ id, slug, name })),
+          })),
+        })
+      } else if (section === 'roles') {
+        res.json(await admin.roles(query.data))
+      } else {
+        const { records, total } = await admin.apiKeys(query.data)
+        res.json({
+          total,
+          records: records.map(({ token, email, disabled }) => ({
+            ...serializeAuthToken(token),
+            email,
+            disabled,
+          })),
+        })
+      }
+    })
+  }
+
+  // Kept for clients predating paged admin lists.
   app.get('/api/admin/bootstrap', async (req, res) => {
     const authReq = req as AuthenticatedRequest
     if (!requireAdminAccess(authReq, res)) return
@@ -41,16 +87,15 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
       context.metaStore.listProjects(),
     ])
 
-    const usersWithRoles = await Promise.all(users.map((user) => context.metaStore.getUserWithRoles(user.id)))
-    const allSources = await Promise.all(projects.map((project) => context.metaStore.listDataSources(project.id)))
-    const apiKeys = await Promise.all(users.map((user) => context.metaStore.listAuthTokens(user.id, 'api_key')))
+    const usersWithRoles = await metaStore.admin().withRoles(users, true)
+    const { sources, keys } = await metaStore.admin().legacyResources()
 
     res.json({
-      users: usersWithRoles.filter(Boolean).map((user) => serializeUser(user!)),
+      users: usersWithRoles.map(serializeUser),
       roles: roles.map((role) => serializeRole(role)),
       projects,
-      dataSources: allSources.flat().map(sanitizeDataSourceRecord),
-      apiKeys: apiKeys.flat().map((token) => serializeAuthToken(token)),
+      dataSources: sources.map(sanitizeDataSourceRecord),
+      apiKeys: keys.map(serializeAuthToken),
     })
   })
 
@@ -70,6 +115,11 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
       return
     }
 
+    const roleSlug = toSlug(slug || name)
+    if (!roleSlug || (await metaStore.getRoleBySlug(roleSlug))) {
+      res.status(409).json({ error: 'Choose a unique, non-empty role slug.' })
+      return
+    }
     const role = await context.metaStore.createRole({
       name,
       slug,
@@ -84,11 +134,29 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
     const authReq = req as AuthenticatedRequest
     if (!requirePermission(authReq, res, adminPermissionTargets('roles', 'write'))) return
 
+    const permissions = Array.isArray(req.body.permissions) ? req.body.permissions : undefined
+    if (
+      permissions &&
+      !(await adminRemains(res, (user) => ({
+        ...user,
+        roles: user.roles.map((role) => (role.id === req.params.roleId ? { ...role, permissions } : role)),
+      })))
+    )
+      return
+
+    if (req.body.slug) {
+      const slug = toSlug(req.body.slug)
+      const other = await metaStore.getRoleBySlug(slug)
+      if (!slug || (other && other.id !== req.params.roleId)) {
+        res.status(409).json({ error: 'Choose a unique, non-empty role slug.' })
+        return
+      }
+    }
     const role = await context.metaStore.updateRole(req.params.roleId, {
       name: req.body.name,
       slug: req.body.slug,
       description: req.body.description,
-      permissions: Array.isArray(req.body.permissions) ? req.body.permissions : [],
+      permissions,
     })
 
     res.json(serializeRole(role))
@@ -98,19 +166,13 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
     const authReq = req as AuthenticatedRequest
     if (!requirePermission(authReq, res, adminPermissionTargets('roles', 'write'))) return
 
-    const users = await listUsersWithRoles(context)
-    const nextUsers = users.map((user) => ({
-      ...user,
-      roleIds: user.roleIds.filter((roleId) => roleId !== req.params.roleId),
-      roles: user.roles.filter((role) => role.id !== req.params.roleId),
-    }))
-
-    try {
-      assertAdminUserRemains(nextUsers)
-    } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : 'The role could not be removed' })
+    if (
+      !(await adminRemains(res, (user) => ({
+        ...user,
+        roles: user.roles.filter((role) => role.id !== req.params.roleId),
+      })))
+    )
       return
-    }
 
     await context.metaStore.deleteRole(req.params.roleId)
     res.json({ ok: true })
@@ -120,12 +182,13 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
     const authReq = req as AuthenticatedRequest
     if (!requirePermission(authReq, res, adminPermissionTargets('users', 'write'))) return
 
-    const { email, name, password, permissions, roleIds } = req.body as {
+    const { email, name, password, permissions, roleIds, disabled } = req.body as {
       email?: string
       name?: string
       password?: string
       permissions?: string[]
       roleIds?: string[]
+      disabled?: boolean
     }
 
     if (!email?.trim() || !name?.trim() || !password || password.length < 8) {
@@ -133,10 +196,22 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
       return
     }
 
+    if (await metaStore.getUserByEmail(email.trim().toLowerCase())) {
+      res.status(409).json({ error: 'A user with this email already exists.' })
+      return
+    }
+    if (
+      roleIds &&
+      (new Set(roleIds).size !== roleIds.length || (await metaStore.getRolesByIds(roleIds)).length !== roleIds.length)
+    ) {
+      res.status(400).json({ error: 'Choose valid roles and remove duplicate assignments.' })
+      return
+    }
     const passwordResult = createPasswordHash(password)
     const user = await context.metaStore.createUser({
       email,
       name,
+      disabled: disabled === true,
       passwordHash: passwordResult.hash,
       passwordSalt: passwordResult.salt,
       permissions: Array.isArray(permissions) ? permissions : [],
@@ -160,10 +235,11 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
       disabled?: boolean
     }
 
-    const passwordPatch =
-      password && password.length >= 8
-        ? createPasswordHash(password)
-        : null
+    if (password !== undefined && (typeof password !== 'string' || password.length < 8)) {
+      res.status(400).json({ error: 'Passwords require at least 8 characters' })
+      return
+    }
+    const passwordPatch = password ? createPasswordHash(password) : null
 
     const currentUser = await context.metaStore.getUserWithRoles(req.params.userId)
     if (!currentUser) {
@@ -172,31 +248,23 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
     }
 
     if (Array.isArray(roleIds) || permissions !== undefined || disabled !== undefined) {
-      const allRoles = await context.metaStore.listRoles()
-      const nextRoleIds = Array.isArray(roleIds) ? roleIds : currentUser.roleIds
-      const nextRoles = nextRoleIds
-        .map((roleId) => allRoles.find((role) => role.id === roleId))
-        .filter((role): role is RoleRecord => Boolean(role))
+      const nextRoles = Array.isArray(roleIds) ? await metaStore.getRolesByIds(roleIds) : currentUser.roles
+      if (roleIds && (new Set(roleIds).size !== roleIds.length || nextRoles.length !== roleIds.length)) {
+        res.status(400).json({ error: 'Choose valid roles and remove duplicate assignments.' })
+        return
+      }
       const nextPermissions = Array.isArray(permissions) ? permissions : currentUser.permissions
       const nextDisabled = disabled ?? currentUser.disabled
 
-      const users = await listUsersWithRoles(context)
-      const nextUsers = users.map((user) =>
-        user.id !== currentUser.id
-          ? user
-          : {
-              ...user,
-              permissions: nextPermissions,
-              disabled: nextDisabled,
-              roleIds: nextRoleIds,
-              roles: nextRoles,
-            },
-      )
+      const next = { ...currentUser, permissions: nextPermissions, disabled: nextDisabled, roles: nextRoles }
+      if (!isEnabledAdmin(next) && !(await adminRemains(res, (user) => (user.id === currentUser.id ? null : user))))
+        return
+    }
 
-      try {
-        assertAdminUserRemains(nextUsers)
-      } catch (error) {
-        res.status(400).json({ error: error instanceof Error ? error.message : 'The user could not be updated' })
+    if (email && email !== currentUser.email) {
+      const other = await metaStore.getUserByEmail(email.trim().toLowerCase())
+      if (other && other.id !== currentUser.id) {
+        res.status(409).json({ error: 'A user with this email already exists.' })
         return
       }
     }
@@ -226,15 +294,7 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
     const authReq = req as AuthenticatedRequest
     if (!requirePermission(authReq, res, adminPermissionTargets('users', 'write'))) return
 
-    const users = await listUsersWithRoles(context)
-    const nextUsers = users.filter((user) => user.id !== req.params.userId)
-
-    try {
-      assertAdminUserRemains(nextUsers)
-    } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : 'The user could not be removed' })
-      return
-    }
+    if (!(await adminRemains(res, (user) => (user.id === req.params.userId ? null : user)))) return
 
     await context.metaStore.deleteUser(req.params.userId)
     res.json({ ok: true })
@@ -254,15 +314,17 @@ export function registerAdminRoutes(app: Express, context: AppContext) {
       return
     }
 
+    const owner = await metaStore.getUserById(req.params.userId)
+    if (!owner || owner.disabled) {
+      res.status(400).json({ error: 'Choose an active owner for this key.' })
+      return
+    }
     const token = createRawAuthToken()
     const expiryDays =
       typeof expiresInDays === 'number' && Number.isFinite(expiresInDays)
         ? expiresInDays
         : context.config.auth.apiKeyTtlDays
-    const expiresAt =
-      expiryDays > 0
-        ? new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000).toISOString()
-        : null
+    const expiresAt = expiryDays > 0 ? new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000).toISOString() : null
 
     const record = await context.metaStore.createAuthToken({
       userId: req.params.userId,

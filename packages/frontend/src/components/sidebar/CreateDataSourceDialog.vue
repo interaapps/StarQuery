@@ -111,6 +111,7 @@ const canSubmit = computed(() =>
 <template>
   <Dialog
     v-model:visible="visible"
+    class="datasource-dialog"
     modal
     :header="isEditing ? 'Edit Datasource' : 'Add Datasource'"
     :style="{ width: '36rem' }"

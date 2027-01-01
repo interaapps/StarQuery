@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { useMobileLayout } from '@/composables/useMobileLayout'
 import Button from 'primevue/button'
+import EnvironmentBadge from '@/components/workspace/EnvironmentBadge.vue'
+import type { Environment } from '@/services/workspace-environment'
 import ContextMenu, { type ContextMenuMethods } from 'primevue/contextmenu'
 
 type TabStripItem = {
   id?: string
   label: string
   icon?: string | null
+  pinned?: boolean
   dirty?: boolean
+  secondary?: boolean
+  environment?: Environment
 }
 
 const currentTab = defineModel<number>('currentTab', { required: true })
+const { mobile, browsing } = useMobileLayout()
 
 const props = withDefaults(
   defineProps<{
@@ -20,6 +27,8 @@ const props = withDefaults(
     contextMenuEnabled?: boolean
     closeOnMiddleClick?: boolean
     draggable?: boolean
+    workspace?: boolean
+    splitEnabled?: boolean
   }>(),
   {
     rootClass: undefined,
@@ -31,6 +40,9 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
+  pin: [index: number]
+  move: [from: number, to: number]
+  split: [index: number]
   close: [index: number]
   closeOthers: [index: number]
   closeTabsToRight: [index: number]
@@ -57,7 +69,7 @@ function scrollActiveTabIntoView() {
 }
 
 watch(
-  () => [currentTab.value, props.tabs.length],
+  () => [currentTab.value, props.tabs.length, mobile.value],
   () => {
     scrollActiveTabIntoView()
   },
@@ -76,7 +88,41 @@ const canCloseTabsToRight = computed(
     selectedTabIndex.value < props.tabs.length - 1,
 )
 
+const over = ref<number>()
+function selectTab(index: number) {
+  if (props.workspace) browsing.value = false
+  currentTab.value = index
+}
+
+function drop(event: DragEvent, index: number) {
+  over.value = undefined
+  const id = event.dataTransfer?.getData('application/x-starquery-tab')
+  const from = props.tabs.findIndex((tab) => tab.id === id)
+  if (id && from >= 0 && props.workspace) emit('move', from, index)
+}
 const tabMenuItems = computed(() => [
+  ...(props.workspace
+    ? [
+        {
+          label: selectedTab.value?.pinned ? 'Unpin tab' : 'Pin tab',
+          icon: 'ti ti-pin',
+          command: () => {
+            if (selectedTabIndex.value != null) emit('pin', selectedTabIndex.value)
+          },
+        },
+      ]
+    : []),
+  ...(props.splitEnabled && selectedTabIndex.value !== currentTab.value
+    ? [
+        {
+          label: 'Open alongside current tab',
+          icon: 'ti ti-layout-columns',
+          command: () => {
+            if (selectedTabIndex.value != null) emit('split', selectedTabIndex.value)
+          },
+        },
+      ]
+    : []),
   {
     label: selectedTab.value ? `Close ${selectedTab.value.label}` : 'Close tab',
     icon: 'ti ti-x',
@@ -109,6 +155,12 @@ const tabMenuItems = computed(() => [
   },
 ])
 
+function startDrag(event: DragEvent, index: number) {
+  const id = props.tabs[index]?.id
+  if (!id || !props.splitEnabled || !event.dataTransfer) return
+  event.dataTransfer.setData('application/x-starquery-tab', id)
+  event.dataTransfer.effectAllowed = 'move'
+}
 function handleAuxClick(event: MouseEvent, index: number) {
   if (!props.closeOnMiddleClick || event.button !== 1) {
     return
@@ -150,6 +202,14 @@ function showTabMenu(event: MouseEvent, index: number) {
             ? 'bg-primary-500/10 text-primary-700 dark:text-primary-300'
             : 'hover:bg-neutral-100/80 dark:hover:bg-neutral-900/80'
         "
+        @dragover.prevent="over = index"
+        @dragleave="over = undefined"
+        @drop.stop.prevent="drop($event, index)"
+        :style="
+          over === index && workspace
+            ? { boxShadow: 'inset 0 -2px var(--p-primary-color)' }
+            : undefined
+        "
         @auxclick="handleAuxClick($event, index)"
         @contextmenu="showTabMenu($event, index)"
       >
@@ -159,8 +219,13 @@ function showTabMenu(event: MouseEvent, index: number) {
             'flex min-w-0 flex-1 items-center gap-2 text-left',
             draggable ? 'region-no-drag' : null,
           ]"
-          @click="currentTab = index"
+          :draggable="splitEnabled && draggable"
+          @dragstart="startDrag($event, index)"
+          @click="selectTab(index)"
         >
+          <i v-if="tab.pinned" class="ti ti-pin-filled text-xs" />
+          <i v-if="tab.secondary" class="ti ti-layout-columns text-primary-500" />
+          <EnvironmentBadge v-if="tab.environment" :value="tab.environment" />
           <i v-if="tab.icon" :class="`ti ti-${tab.icon} flex-none text-sm`" />
           <span class="truncate min-w-0 max-w-[15rem] text-sm">{{ tab.label }}</span>
           <span
@@ -169,7 +234,17 @@ function showTabMenu(event: MouseEvent, index: number) {
           />
         </button>
         <Button
-          v-if="showCloseButtons"
+          v-if="mobile && workspace && currentTab === index"
+          icon="ti ti-dots"
+          aria-label="Tab options"
+          text
+          severity="secondary"
+          size="small"
+          @click.stop="showTabMenu($event, index)"
+        />
+        <Button
+          v-if="showCloseButtons && !tab.pinned"
+          :aria-label="'Close ' + tab.label"
           rounded
           icon="ti ti-x"
           text

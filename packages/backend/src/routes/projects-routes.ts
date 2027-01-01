@@ -1,3 +1,5 @@
+import { registerWorkflowRoutes } from './workflows.ts'
+import { registerInterfaceRoutes } from './interfaces.ts'
 import type { Express } from 'express'
 import type { AppContext } from '../app-context.ts'
 import { serializeUser } from '../auth/serializers.ts'
@@ -31,6 +33,8 @@ function canManageProjectUsers(req: AuthenticatedRequest, projectId: string) {
 }
 
 export function registerProjectRoutes(app: Express, context: AppContext) {
+  registerInterfaceRoutes(app, context, canViewProject)
+  registerWorkflowRoutes(app, context, canViewProject)
   app.get('/api/projects', async (req, res) => {
     const authReq = req as AuthenticatedRequest
     if (!requireAuthenticated(authReq, res)) return

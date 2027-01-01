@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { displayRow } from '@/services/preferences'
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import { inject } from 'vue'
+import { relationKey } from '@/datasources/shared-sql/relation-context'
+import ResultTools from '@/components/analysis/ResultTools.vue'
 import { computed, ref, useSlots, useTemplateRef } from 'vue'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
@@ -15,6 +20,7 @@ const props = withDefaults(
   defineProps<{
     canLoadRows?: boolean
     canEdit?: boolean
+    insertOnly?: boolean
     isLoading?: boolean
     isSaving?: boolean
     fileBaseName: string
@@ -24,6 +30,9 @@ const props = withDefaults(
     exportDisabled?: boolean
     page?: number
     pageSize?: number
+    pageSizeOptions?: number[]
+    totalRows?: number
+    chartRows?: (signal?: AbortSignal) => Promise<Record<string, unknown>[]>
     totalPages?: number | null
     paginationSummary?: string | null
     paginationDisabled?: boolean
@@ -86,13 +95,16 @@ const emit = defineEmits<{
   'delete-rows': []
 }>()
 
+const sql = inject(relationKey, null)
 const slots = useSlots()
 const columns = defineModel<SQLTableColumn[]>('columns', { default: () => [] })
 const rows = defineModel<SQLTableRowDraft[]>('rows', { default: () => [] })
 const focusedRowIndex = defineModel<number | null>('focusedRowIndex', { default: null })
 
 const extendedDataTable = useTemplateRef<typeof ExtendedDataTable>('extendedDataTable')
-const logsVisible = ref(props.logsInitiallyVisible)
+const { mobile } = useMobileLayout()
+const moreTools = ref(false)
+const logsVisible = ref(props.logsInitiallyVisible && !mobile.value)
 const logsHeight = ref(props.logsInitialHeight)
 
 const dirtyRows = computed(() => rows.value.filter((row) => row.state !== 'clean'))
@@ -105,10 +117,11 @@ const dirtyCounts = computed(() => ({
 const resolvedExportColumns = computed(
   () => props.exportColumns ?? columns.value.map((column) => column.field),
 )
-const resolvedExportRows = computed(
-  () =>
+const resolvedExportRows = computed(() =>
+  (
     props.exportRows ??
-    rows.value.filter((row) => row.state !== 'deleted').map((row) => ({ ...row.values })),
+    rows.value.filter((row) => row.state !== 'deleted').map((row) => ({ ...row.values }))
+  ).map(displayRow),
 )
 const exportDisabled = computed(() => props.exportDisabled || !props.canLoadRows)
 
@@ -139,73 +152,119 @@ defineExpose({
 </script>
 
 <template>
-  <div class="flex flex-col w-full h-full">
-    <div class="border-b app-border flex h-[2.5rem] items-center px-1 justify-between gap-3">
-      <div class="flex items-center gap-0.5">
-        <slot name="toolbar-actions-prefix" />
+  <div class="table-view flex flex-col w-full h-full">
+    <div
+      class="table-toolbar border-b app-border flex min-h-[2.5rem] flex-wrap items-center px-1 justify-between gap-3"
+    >
+      <div class="flex items-center flex-wrap gap-0.5">
+        <div class="primary-tools contents">
+          <slot name="toolbar-actions-prefix" />
 
-        <Button
-          v-if="showRefreshButton"
-          size="small"
-          :icon="`ti ti-refresh ${isLoading ? 'animate-spin' : ''}`"
-          class="size-[1.8rem]"
-          rounded
-          text
-          severity="contrast"
-          :disabled="!canLoadRows"
-          @click="emit('refresh')"
-        />
-        <Button
-          v-if="showSaveButton"
-          size="small"
-          icon="ti ti-device-floppy"
-          class="size-[1.8rem]"
-          rounded
-          text
-          :severity="hasPendingChanges ? 'primary' : 'contrast'"
-          :disabled="!canEdit || !hasPendingChanges || isSaving"
-          aria-label="Save changes"
-          @click="emit('save')"
-        />
-        <Button
-          v-if="showDiscardButton"
-          size="small"
-          icon="ti ti-reload"
-          class="size-[1.8rem]"
-          rounded
-          text
-          severity="contrast"
-          :disabled="!canLoadRows || !hasPendingChanges"
-          aria-label="Discard"
-          @click="emit('discard')"
-        />
-        <Button
-          v-if="showAddRowButton"
-          size="small"
-          icon="ti ti-plus"
-          class="size-[1.8rem]"
-          rounded
-          text
-          severity="contrast"
-          :disabled="!canEdit"
-          @click="addRow"
-        />
-        <Button
-          v-if="showDeleteRowsButton"
-          size="small"
-          icon="ti ti-trash"
-          class="size-[1.8rem]"
-          rounded
-          text
-          severity="contrast"
-          :disabled="!canEdit"
-          @click="deleteSelectedRows"
-        />
+          <Button
+            v-if="showRefreshButton"
+            size="small"
+            :icon="`ti ti-refresh ${isLoading ? 'animate-spin' : ''}`"
+            aria-label="Refresh table"
+            class="size-[1.8rem]"
+            rounded
+            text
+            severity="contrast"
+            :disabled="!canLoadRows"
+            @click="emit('refresh')"
+          />
+          <Button
+            v-if="showSaveButton"
+            size="small"
+            icon="ti ti-device-floppy"
+            class="size-[1.8rem]"
+            rounded
+            text
+            :severity="hasPendingChanges ? 'primary' : 'contrast'"
+            :disabled="!canEdit || !hasPendingChanges || isSaving"
+            aria-label="Save changes"
+            @click="emit('save')"
+          />
+          <Button
+            v-if="showDiscardButton"
+            size="small"
+            icon="ti ti-reload"
+            class="size-[1.8rem]"
+            rounded
+            text
+            severity="contrast"
+            :disabled="!canLoadRows || !hasPendingChanges"
+            aria-label="Discard"
+            @click="emit('discard')"
+          />
+          <Button
+            v-if="showAddRowButton"
+            size="small"
+            icon="ti ti-plus"
+            aria-label="Add row"
+            class="size-[1.8rem]"
+            rounded
+            text
+            severity="contrast"
+            :disabled="!canEdit"
+            @click="addRow"
+          />
+          <Button
+            v-if="showDeleteRowsButton"
+            size="small"
+            icon="ti ti-trash"
+            aria-label="Delete selected rows"
+            class="size-[1.8rem]"
+            rounded
+            text
+            severity="contrast"
+            :disabled="!canEdit || (insertOnly && !rows.some((row) => !row.original))"
+            @click="deleteSelectedRows"
+          />
 
-        <slot name="toolbar-actions-suffix" />
+          <Button
+            v-if="mobile"
+            size="small"
+            text
+            :severity="moreTools ? 'primary' : 'secondary'"
+            icon="ti ti-dots"
+            aria-label="More table tools"
+            :aria-expanded="moreTools"
+            @click="moreTools = !moreTools"
+          />
+        </div>
+        <div v-show="!mobile || moreTools" class="table-tools contents">
+          <Button
+            v-if="canEdit && sql"
+            size="small"
+            text
+            severity="secondary"
+            icon="ti ti-file-import"
+            aria-label="Import CSV or JSON"
+            v-tooltip.bottom="'Import CSV or JSON'"
+            @click="extendedDataTable?.importFile()"
+          />
+          <Button
+            size="small"
+            text
+            severity="secondary"
+            icon="ti ti-columns-3"
+            aria-label="Manage columns"
+            v-tooltip.bottom="'Manage columns'"
+            @click="extendedDataTable?.manage()"
+          />
+          <ResultTools
+            :metadata="columns"
+            :total="totalRows"
+            :all-rows="chartRows"
+            :name="fileBaseName + ' · page ' + page"
+            :rows="resolvedExportRows"
+            :columns="resolvedExportColumns"
+          />
+          <slot name="toolbar-actions-suffix" />
+        </div>
       </div>
 
-      <div class="flex items-center gap-4">
+      <div v-show="!mobile || moreTools" class="flex items-center gap-4">
         <slot name="toolbar-end">
           <DataExportButton
             :file-base-name="fileBaseName"
@@ -220,7 +279,7 @@ defineExpose({
 
     <div
       v-if="slots.filters"
-      class="border-b app-border flex flex-wrap px-3 py-0 items-center gap-3"
+      class="table-filters border-b app-border flex flex-wrap px-3 py-0 items-center gap-x-3"
     >
       <slot name="filters" />
     </div>
@@ -233,9 +292,9 @@ defineExpose({
       <LoadingContainer />
     </div>
 
-    <div v-else class="border-b app-border overflow-hidden h-full min-h-0">
+    <div v-else class="table-body border-b app-border overflow-hidden h-full min-h-0">
       <div class="h-full min-h-0 flex flex-col">
-        <div class="min-h-0 flex-1 overflow-hidden relative">
+        <div class="data-grid min-h-0 flex-1 overflow-hidden relative">
           <slot name="table-before" />
 
           <ExtendedDataTable
@@ -244,13 +303,18 @@ defineExpose({
             v-model:rows="rows"
             v-model:focused-row-index="focusedRowIndex"
             :can-edit="canEdit"
-            :class="showPagination ? 'pb-20' : undefined"
+            :insert-only="insertOnly"
+            :class="showPagination && !mobile ? 'pb-20' : undefined"
           />
 
-          <div v-if="showPagination" class="absolute bottom-6 left-[50%] translate-x-[-50%]">
+          <div
+            v-if="showPagination"
+            :class="mobile ? 'page-controls' : 'absolute bottom-6 left-[50%] translate-x-[-50%]'"
+          >
             <DataPaginationBar
               :page="page"
               :page-size="pageSize"
+              :page-size-options="pageSizeOptions"
               :total-pages="totalPages"
               :summary="paginationSummary"
               :disabled="paginationDisabled"
@@ -263,7 +327,7 @@ defineExpose({
         </div>
 
         <ResizeKnob
-          v-if="showActivityPanel && activityLogs.length && logsVisible"
+          v-if="!mobile && showActivityPanel && activityLogs.length && logsVisible"
           v-model:height="logsHeight"
           direction="vertical"
           :min-height="96"
@@ -285,9 +349,9 @@ defineExpose({
 
     <div
       v-if="showFooter"
-      class="border-t app-border px-3 py-2 flex items-center justify-between text-xs mono opacity-60"
+      class="table-status border-t app-border px-3 py-2 flex items-center justify-between text-xs mono opacity-60"
     >
-      <span>
+      <span v-if="!mobile || hasPendingChanges">
         {{ dirtyCounts.inserted }} inserted / {{ dirtyCounts.updated }} updated /
         {{ dirtyCounts.deleted }} deleted
       </span>

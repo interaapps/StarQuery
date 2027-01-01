@@ -169,6 +169,7 @@ export const mysqlTableSchemaDialect = defineSqlTableSchemaDialect({
       quoteSqlIdentifier(column.name, 'mysql'),
       column.type.trim(),
       `GENERATED ALWAYS AS (${column.expression.trim()}) ${column.storage.toUpperCase()}`,
+      ...(column.nullable ? [] : ['NOT NULL']),
     ].join(' ')
   },
   buildKeyDefinition(key) {
@@ -288,6 +289,7 @@ export const mysqlTableSchemaDialect = defineSqlTableSchemaDialect({
         (original.name === column.name &&
           (original.type || '').trim() === column.type.trim() &&
           Boolean(original.nullable) === column.nullable &&
+          Boolean(original.autoIncrement) === column.autoIncrement &&
           normalizeDefaultValue(original.defaultValue) === normalizeDefaultValue(column.defaultValue))
       ) {
         continue

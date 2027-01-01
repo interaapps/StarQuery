@@ -1,33 +1,57 @@
 ---
 layout: home
+markdownStyles: false
+pageClass: sq-landing
+title: Self-host StarQuery
+description: See how to build a dashboard, share it with teammates and deploy StarQuery on your server with Docker or Compose.
 ---
+
+<script setup>
+import SelfHostedHero from '../.vitepress/theme/components/SelfHostedHero.vue'
+</script>
 
 <SelfHostedHero />
 
+<div class="below-fold setup vp-doc">
+<section>
+<div>
 
 ## Quick Start
 
-Run the published image:
+Run the published image to serve the app and backend on loopback. A Docker volume keeps your SQLite metadata across restarts.
+
+Open `http://localhost:8080` and create the first administrator. To provision a team at startup, use the [initial config generator](/deploy/initial-config).
+
+</div>
+<div>
 
 ```bash
 docker run -d \
   --name starquery \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   --add-host=host.docker.internal:host-gateway \
   -v starquery-data:/var/lib/starquery \
   --restart unless-stopped \
   interaapps/starquery
 ```
-::: info
-If StarQuery needs to reach services on your host machine from inside Docker, configure datasources with `host.docker.internal` instead of `localhost`.
-:::
 
+Use `host.docker.internal` for datasources on the Docker host. Inside the container, `localhost` points to the container itself.
 
-## With Docker-Compose
+</div>
+</section>
+<section>
+<div>
 
-Run the published image:
+## With Docker Compose
 
-```bash
+Save the example as `compose.yml`. In the same directory, run `docker compose up -d`. This starts the same image with a separate volume for this Compose project.
+
+To build the current checkout, use the [repository Compose file](/deploy/docker#compose-variant).
+
+</div>
+<div>
+
+```yaml
 services:
   app:
     image: interaapps/starquery:latest
@@ -39,30 +63,31 @@ services:
       STARQUERY_META_DRIVER: sqlite
       STARQUERY_META_SQLITE_PATH: /var/lib/starquery/starquery-meta.sqlite
     ports:
-      - '8080:8080'
+      - '127.0.0.1:8080:8080'
     volumes:
       - starquery-app-data:/var/lib/starquery
     restart: unless-stopped
 
 volumes:
   starquery-app-data:
-
 ```
 
-Then open:
-
-- `http://localhost:8080`
-
-This default setup gives you:
-
-- one container for frontend and backend
-- SQLite as the default metastore
-- no extra database requirement for a normal self-hosted start
-
+</div>
+</section>
+<section>
+<div>
 
 ## Next Steps
 
-- Need the exact Docker details? Go to [Docker Deployment](/deploy/docker).
-- Want to configure SSO or understand OIDC access control? Read [OpenID Connect (OIDC)](/deploy/oidc).
-- Want environment variables and hosted settings? Open [Hosted Configuration](/deploy/hosted-configuration).
-- Need every config option? Use [Configuration Reference](/reference/configuration).
+Before opening public access, complete onboarding and set the [external origin](/deploy/hosted-configuration#core-settings) for your reverse proxy.
+
+</div>
+<div>
+
+- [Connect your first datasource](/guide/getting-started#connect-your-first-datasource) and [assign workspace access](/reference/permissions#assign-workspace-access).
+- [Set up OpenID Connect](/deploy/oidc) for team sign-in.
+- [Configure the hosted server](/deploy/hosted-configuration) or look up [environment variables](/reference/configuration).
+
+</div>
+</section>
+</div>

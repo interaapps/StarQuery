@@ -1,3 +1,5 @@
+import { requireSingleRow, tableEditKeys } from '../shared/table-edits.ts'
+import { sqliteProcess } from '../../../../datasources/shared-sql/sqlite-process.ts'
 import {
   DefaultSQLAdapter,
   type QueryResult,
@@ -50,16 +52,6 @@ export class SqliteAdapter extends DefaultSQLAdapter {
       sql: clauses.join(' AND '),
       params,
     }
-  }
-
-  private async normalizePrimaryKeys(table: string, requestedKeys?: string[]) {
-    if (requestedKeys?.length) {
-      requestedKeys.forEach((key) => assertIdentifier(key))
-      return requestedKeys
-    }
-
-    const details = await this.getTableDetails(table)
-    return details.primaryKeys.length ? details.primaryKeys : details.columns.map((column) => column.name)
   }
 
   private toSqlInputValue(value: unknown): SqliteInputValue {
@@ -120,6 +112,7 @@ export class SqliteAdapter extends DefaultSQLAdapter {
   }
 
   async close() {
+    this.worker?.stop()
     this.db?.close()
   }
 
@@ -180,14 +173,15 @@ export class SqliteAdapter extends DefaultSQLAdapter {
     const page = Math.max(input.page, 1)
     const pageSize = Math.max(input.pageSize, 1)
     const details = await this.getTableDetails(input.table)
-    const sortBy = input.sortBy && details.columns.find((column) => column.name === input.sortBy) ? input.sortBy : details.primaryKeys[0] ?? details.columns[0]?.name
+    const sortBy =
+      input.sortBy && details.columns.find((column) => column.name === input.sortBy)
+        ? input.sortBy
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const fromSql = `FROM ${this.quoteIdentifier(input.table)}${whereClause ? ` WHERE ${whereClause}` : ''}`
 
-    const count = this.db
-      .prepare(`SELECT COUNT(*) AS total ${fromSql}`)
-      .get() as { total: number }
+    const count = this.db.prepare(`SELECT COUNT(*) AS total ${fromSql}`).get() as { total: number }
 
     const rows = this.db
       .prepare(
@@ -212,6 +206,25 @@ export class SqliteAdapter extends DefaultSQLAdapter {
     }
   }
 
+  private worker?: ReturnType<typeof sqliteProcess>
+  private pinned = false
+  pinSession() {
+    this.pinned = true
+  }
+  async executeIsolated(statements: { sql: string; params: unknown[] }[], byteLimit?: number) {
+    this.worker ??= sqliteProcess(this.options.filePath)
+    try {
+      return await this.worker.run(statements, this.pinned, byteLimit)
+    } finally {
+      if (!this.pinned) {
+        this.worker.stop()
+        this.worker = undefined
+      }
+    }
+  }
+  async cancelQuery() {
+    this.worker?.stop()
+  }
   async execute(sqlText: string, params: unknown[] = []): Promise<QueryResult> {
     const trimmed = sqlText.trim().toLowerCase()
     const statement = this.db.prepare(sqlText)
@@ -221,9 +234,7 @@ export class SqliteAdapter extends DefaultSQLAdapter {
       const rows = statement
         .all(...sqlParams)
         .map((row) =>
-          Object.fromEntries(
-            Object.entries(row).map(([key, value]) => [key, this.normalizeOutputValue(value)]),
-          ),
+          Object.fromEntries(Object.entries(row).map(([key, value]) => [key, this.normalizeOutputValue(value)])),
         ) as Record<string, unknown>[]
       const columns = rows.length ? Object.keys(rows[0] ?? {}) : []
 
@@ -280,11 +291,7 @@ export class SqliteAdapter extends DefaultSQLAdapter {
         return `${this.quoteIdentifier(column.name)} INTEGER PRIMARY KEY AUTOINCREMENT`
       }
 
-      const parts = [
-        this.quoteIdentifier(column.name),
-        column.type,
-        column.nullable ? 'NULL' : 'NOT NULL',
-      ]
+      const parts = [this.quoteIdentifier(column.name), column.type, column.nullable ? 'NULL' : 'NOT NULL']
 
       if (column.defaultValue) {
         parts.push(`DEFAULT ${column.defaultValue}`)
@@ -315,23 +322,26 @@ export class SqliteAdapter extends DefaultSQLAdapter {
     const deletedRows = input.deletedRows ?? []
     const details = await this.getTableDetails(input.table)
     const writableColumns = details.columns.map((column) => column.name)
-    const keyColumns = await this.normalizePrimaryKeys(input.table, input.primaryKeys)
+    const keyColumns = tableEditKeys(details, input)
 
+    const write = (sql: string, values: SqliteInputValue[] = []) => {
+      const result = this.db.prepare(sql).run(...values) as { changes: number | bigint }
+      requireSingleRow(result.changes)
+    }
     this.db.exec('BEGIN')
     try {
       for (const row of insertedRows) {
         const keys = writableColumns.filter((column) => row[column] !== undefined)
 
         if (!keys.length) {
-          this.db.prepare(`INSERT INTO ${this.quoteIdentifier(input.table)} DEFAULT VALUES`).run()
+          write(`INSERT INTO ${this.quoteIdentifier(input.table)} DEFAULT VALUES`)
           continue
         }
 
-        this.db
-          .prepare(
-            `INSERT INTO ${this.quoteIdentifier(input.table)} (${keys.map((key) => this.quoteIdentifier(key)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
-          )
-          .run(...this.toSqlParams(keys.map((key) => row[key])))
+        write(
+          `INSERT INTO ${this.quoteIdentifier(input.table)} (${keys.map((key) => this.quoteIdentifier(key)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+          this.toSqlParams(keys.map((key) => row[key])),
+        )
       }
 
       for (const row of updatedRows) {
@@ -339,18 +349,15 @@ export class SqliteAdapter extends DefaultSQLAdapter {
         if (!changeKeys.length) continue
 
         const where = this.buildWhereClause(row.original, keyColumns)
-        this.db
-          .prepare(
-            `UPDATE ${this.quoteIdentifier(input.table)} SET ${changeKeys.map((key) => `${this.quoteIdentifier(key)} = ?`).join(', ')} WHERE ${where.sql}`,
-          )
-          .run(...this.toSqlParams(changeKeys.map((key) => row.changes[key])), ...where.params)
+        write(
+          `UPDATE ${this.quoteIdentifier(input.table)} SET ${changeKeys.map((key) => `${this.quoteIdentifier(key)} = ?`).join(', ')} WHERE ${where.sql}`,
+          [...this.toSqlParams(changeKeys.map((key) => row.changes[key])), ...where.params],
+        )
       }
 
       for (const row of deletedRows) {
         const where = this.buildWhereClause(row, keyColumns)
-        this.db
-          .prepare(`DELETE FROM ${this.quoteIdentifier(input.table)} WHERE ${where.sql}`)
-          .run(...where.params)
+        write(`DELETE FROM ${this.quoteIdentifier(input.table)} WHERE ${where.sql}`, where.params)
       }
       this.db.exec('COMMIT')
     } catch (error) {

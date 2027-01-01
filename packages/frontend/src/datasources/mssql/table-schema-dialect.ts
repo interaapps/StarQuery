@@ -5,8 +5,6 @@ import type {
   TableForeignKeyDraft,
   TableIndexDraft,
   TableKeyDraft,
-  TableTriggerDraft,
-  TableVirtualColumnDraft,
 } from '@/types/table-schema'
 import { quoteSqlIdentifier } from '@/datasources/shared-sql/dialect'
 import { defineSqlTableSchemaDialect } from '@/datasources/shared-sql/schema/dialect-types'

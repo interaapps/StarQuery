@@ -1,0 +1,686 @@
+/* App.vue sets this on <html> so teleported PrimeVue controls follow the same layout. */
+html.mobile {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.mobile body {
+  height: 100dvh;
+}
+
+.mobile .app-shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--app-bg);
+}
+
+.mobile .app-shell > main {
+  min-height: 0;
+  grid-row: 2;
+}
+
+.mobile .app-shell.show-explorer {
+  grid-template-rows: 3.25rem minmax(0, 1fr) auto;
+}
+
+.mobile .show-explorer > main {
+  grid-row: 1;
+}
+
+.mobile .app-left-rail {
+  border: 0;
+  border-bottom: 1px solid var(--app-border-color);
+  padding: 0.25rem 0.75rem;
+}
+
+.mobile .show-explorer .app-left-rail {
+  grid-row: 3;
+  border: 0;
+  border-top: 1px solid var(--app-border-color);
+}
+
+.mobile .rail-content,
+.mobile .rail-actions {
+  flex-direction: row;
+  align-items: center;
+  height: auto;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+}
+
+.mobile .source-explorer {
+  grid-row: 2;
+  padding: 0.5rem;
+  border: 0;
+  min-width: 0;
+}
+
+.mobile .explorer-header {
+  height: 3rem;
+}
+
+.mobile .explorer-empty {
+  display: none;
+}
+
+.mobile .explorer-empty:only-child {
+  display: flex;
+}
+
+.mobile .source-section {
+  border-bottom-color: var(--app-border-color);
+  border-radius: 0;
+}
+
+.mobile .source-item {
+  display: flex;
+  align-items: center;
+}
+
+.mobile .source-item .p-button-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.mobile .source-explorer button,
+.mobile .rail-actions button,
+.mobile .workspace-tabs button,
+.mobile .p-menu-item-link,
+.mobile .p-contextmenu-item-link {
+  min-height: 2.625rem;
+}
+
+.mobile .p-button-icon-only {
+  flex-shrink: 0;
+  min-width: 2.375rem;
+  min-height: 2.375rem;
+}
+
+.mobile .source-explorer .p-button,
+.mobile .workspace-tabs .p-button-icon-only {
+  padding: 0.375rem;
+  min-width: 0;
+  font-size: 0.9375rem;
+}
+
+.mobile .source-explorer .p-button-icon-only,
+.mobile .workspace-tabs .p-button-icon-only {
+  width: 2.625rem;
+}
+
+.mobile .workspace-tabs {
+  flex-shrink: 0;
+  height: 3.25rem;
+  border-bottom: 1px solid var(--app-border-color);
+  align-items: center;
+}
+
+.mobile .tabs-scroll [data-tab-index] {
+  padding: 0 0.25rem 0 0.625rem;
+  min-width: 8rem;
+  max-width: min(17rem, 100vw - 6.5rem);
+  gap: 0;
+}
+
+.mobile .workspace-tabs [data-tab-index] {
+  height: calc(3.25rem - 1px);
+}
+
+.mobile .workspace-tabs [data-tab-index] > .p-button {
+  opacity: 1;
+  width: 2.25rem;
+}
+
+.mobile .auth-page {
+  padding: 1rem;
+  overflow-y: auto;
+  align-items: safe center;
+  overflow-wrap: anywhere;
+}
+
+.mobile .auth-page > div {
+  padding: 1.25rem;
+  min-width: 0;
+}
+
+.mobile .auth-page :is(.p-button, .p-inputtext, .p-togglebutton),
+.mobile .p-dialog :is(.p-button, .p-inputtext) {
+  min-height: 2.5rem;
+}
+
+.mobile :is(input, textarea, .cm-content) {
+  font-size: max(1rem, 16px);
+}
+
+.mobile .auth-page .p-selectbutton {
+  display: flex;
+}
+
+.mobile .auth-page .p-togglebutton {
+  flex: 1;
+  padding-inline: 0;
+  white-space: normal;
+}
+
+/* Popups and notifications are rendered outside the workspace grid. */
+.mobile .p-dialog:not(:has(.settings)) {
+  max-width: calc(100vw - 1.25rem);
+  max-height: calc(100dvh - 1.25rem);
+}
+
+.mobile .p-dialog-header,
+.mobile .p-dialog-footer {
+  flex-shrink: 0;
+  padding: 0.875rem;
+  gap: 0.5rem;
+}
+
+.mobile .p-dialog-title {
+  min-width: 0;
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+.mobile .p-dialog-content {
+  overscroll-behavior: contain;
+  padding-inline: 0.875rem;
+  min-height: 0;
+}
+
+.mobile .p-dialog-content :is(input, .p-select, .p-password) {
+  min-width: 0;
+}
+
+.mobile .p-toast {
+  max-width: calc(100vw - 1.5rem);
+  right: 0.75rem;
+  top: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.mobile :is(.p-popover, .p-menu, .p-contextmenu, .p-tieredmenu, .p-select-overlay) {
+  max-width: calc(100vw - 0.75rem);
+  overflow-wrap: anywhere;
+}
+
+.mobile :is(.p-menu, .p-contextmenu, .p-tieredmenu, .p-popover-content) {
+  max-height: 80dvh;
+  overflow: auto;
+}
+
+.mobile .p-popover-content > div {
+  max-width: calc(100vw - 3rem);
+}
+
+/* PrimeVue positions a context menu once, before any nested actions open. */
+.mobile .p-contextmenu {
+  position: fixed;
+  inset: auto 0 max(0.75rem, env(safe-area-inset-bottom)) !important;
+  margin-inline: auto;
+  width: min(23rem, 100vw - 1.5rem);
+  overscroll-behavior: contain;
+  border-radius: 0.875rem;
+  font-size: 0.9375rem;
+}
+
+.mobile .p-contextmenu-submenu {
+  position: static;
+  width: auto;
+  padding-left: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  box-shadow: none;
+}
+
+@media (max-width: 540px) {
+  .mobile :is(.auth-page, .datasource-dialog) .grid-cols-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Keep the grid scrollable independently of the controls, even in landscape. */
+.mobile :is(.table-view, .query-view) {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mobile :is(.table-view, .query-view) > * {
+  flex-shrink: 0;
+}
+
+.mobile .table-body,
+.mobile .query-output {
+  flex: 1 0 0;
+  height: auto;
+  min-height: 12rem;
+}
+
+.mobile .query-output:has(.query-results) {
+  min-height: 20rem;
+}
+
+.mobile .query-output:has(.query-results):has(.activity-panel section),
+.mobile .table-body:has(.activity-panel section) {
+  min-height: 29rem;
+}
+
+.mobile .data-grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile .data-grid > .relative {
+  min-height: 0;
+  flex: 1;
+}
+
+.mobile .page-controls {
+  flex-shrink: 0;
+  padding: 0.25rem 0.5rem;
+  border-top: 1px solid var(--app-border-color);
+}
+
+.mobile .pagination {
+  max-width: calc(100vw - 1rem);
+}
+
+.mobile .page-controls .pagination {
+  width: 100%;
+  justify-content: space-between;
+  border: 0;
+}
+
+.mobile .pagination .page-summary,
+.mobile .table-status span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile .pagination .p-select {
+  flex-shrink: 0;
+}
+
+.mobile .table-toolbar {
+  padding: 0.25rem 0.5rem;
+  gap: 0.25rem;
+}
+
+.mobile .table-toolbar > :first-child {
+  display: contents;
+}
+
+.mobile .primary-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-basis: 100%;
+  justify-content: space-between;
+}
+
+.mobile .table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.mobile .table-filters {
+  padding-block: 0.25rem;
+  gap: 0.25rem 0.75rem;
+}
+
+.mobile .table-filters > div {
+  gap: 0.25rem;
+}
+
+.mobile .table-filters > div > span:first-child {
+  min-width: 3rem;
+}
+
+.mobile .table-filters input {
+  min-width: 0;
+}
+
+.mobile .table-filters .cm-editor {
+  min-height: 2.25rem;
+}
+
+.mobile .table-filters .cm-content {
+  line-height: 1.65;
+}
+
+.mobile .table-status {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.mobile .query-toolbar {
+  padding: 0.375rem 0.5rem;
+}
+
+.mobile .query-toolbar > div {
+  width: 100%;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.mobile .query-tools {
+  display: flex;
+  flex: 1;
+  overflow-x: auto;
+}
+
+.mobile .query-editor .sq-inline {
+  min-height: 2rem;
+  font-size: 0.75rem;
+}
+
+.mobile .sq-inline button {
+  min-height: 2rem;
+  min-width: 2.5rem;
+}
+
+.mobile .cm-tooltip-autocomplete {
+  max-width: min(80vw, 22rem);
+}
+
+.mobile .query-toolbar .p-button,
+.mobile .panel-heading .p-button {
+  flex-shrink: 0;
+  min-height: 2.5rem;
+  padding-inline: 0.5rem;
+}
+
+.mobile .panel-heading {
+  gap: 0.25rem;
+  padding-inline: 0.625rem;
+}
+
+.mobile .query-editor .panel-heading {
+  flex-wrap: nowrap;
+}
+
+.mobile .query-editor .panel-heading > :last-child {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.mobile .query-editor .panel-heading > :last-child > :last-child {
+  position: sticky;
+  right: 0;
+  background: var(--app-bg);
+}
+
+.mobile .sql-shortcut {
+  display: none;
+}
+
+.mobile .result-toolbar {
+  padding-inline: 0.5rem;
+  gap: 0.25rem;
+}
+
+.mobile .result-toolbar > div {
+  gap: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.mobile .result-toolbar .p-splitbutton {
+  flex-shrink: 0;
+}
+
+.mobile .result-toolbar .p-splitbutton .p-button-label {
+  display: none;
+}
+
+.mobile .result-toolbar .p-splitbutton .p-button:first-child {
+  min-width: 2.375rem;
+  padding-inline: 0.5rem;
+}
+
+.mobile .activity-panel > div:not(:has(section)) {
+  padding-block: 0;
+}
+
+.mobile .activity-panel section {
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile .activity-panel section > :first-child {
+  padding-block: 0;
+  flex-shrink: 0;
+}
+
+.mobile .activity-panel section > :last-child {
+  min-height: 0;
+}
+
+.mobile .data-table td:first-child {
+  padding-inline: 0.375rem;
+}
+
+.mobile .data-table .cell-value {
+  position: relative;
+  min-height: 2.25rem;
+  padding-block: 0.625rem;
+}
+
+.mobile .data-table th button {
+  min-height: 2.25rem;
+}
+
+.mobile .data-table td[data-cell-column] :is(input, textarea) {
+  min-height: 2.25rem;
+}
+
+.mobile .data-table .cell-value:has([aria-label='Cell actions']) {
+  padding-right: 2.25rem;
+}
+
+@media (max-width: 600px) {
+  .mobile .sql-details {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 40% minmax(0, 1fr);
+    height: 65dvh;
+  }
+
+  .mobile .query-parameter {
+    grid-template-columns: minmax(0, 1fr) 7rem;
+  }
+
+  .mobile .query-parameter > :last-child {
+    grid-column: 1 / -1;
+  }
+
+  .mobile .member-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mobile .member-form > div {
+    width: 100%;
+  }
+
+  .mobile .member-row {
+    flex-wrap: wrap;
+  }
+
+  .mobile .member-row > :first-child {
+    flex-basis: 100%;
+  }
+}
+
+/* Document databases and object storage share the full-width workspace. */
+.mobile .storage-browser,
+.mobile .collection-list,
+.mobile .document-browser {
+  overflow: auto;
+}
+
+.mobile .resource-header {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 0.375rem;
+  padding-inline: 0.625rem;
+}
+
+.mobile .resource-header > * {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.mobile .resource-header > div:last-child {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.mobile .resource-header .p-inputtext {
+  flex: 1;
+  min-width: 6rem;
+}
+
+.mobile .resource-header :is(.p-splitbutton, button) {
+  flex-shrink: 0;
+}
+
+.mobile .resource-panes {
+  min-height: 12rem;
+}
+
+.mobile .object-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.mobile .object-preview > div {
+  width: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.mobile .object-properties {
+  flex: none;
+  width: 100%;
+}
+
+.mobile .object-properties > .cursor-row-resize {
+  display: none;
+}
+
+.mobile .object-properties > section:first-child {
+  max-height: 40dvh;
+}
+
+.mobile .resource-list {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.mobile .document-browser > * {
+  flex-shrink: 0;
+}
+
+.mobile .document-results {
+  min-height: 20rem;
+}
+
+.mobile .document-results:has(.document-panes > :nth-child(2)) {
+  min-height: 32rem;
+}
+
+.mobile .document-results .panel-heading > :last-child {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.mobile .document-grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile .document-grid > .h-full {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.mobile .document-panes {
+  flex-direction: column;
+}
+
+.mobile .document-panes > div {
+  flex: 1;
+}
+
+@media (max-width: 600px) {
+  .mobile .collection-pipeline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mobile .collection-pipeline > :first-child {
+    max-height: 22dvh;
+  }
+}
+
+@media (max-width: 540px) {
+  .mobile .if-toolbar:has(.if-name) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .mobile .if-ui .if-toolbar input.if-name {
+    flex-basis: calc(100% - 8rem);
+  }
+
+  .mobile .if-toolbar :is(.if-icon, .if-btn) {
+    min-height: 2.25rem;
+    min-width: 2.25rem;
+  }
+
+  .mobile .workflow-title {
+    flex-wrap: wrap;
+    flex: 1;
+  }
+
+  .mobile .workflow-title input {
+    flex: 1 0 calc(100% - 2rem);
+  }
+
+  .mobile .workflow-title .if-ui {
+    margin-left: auto;
+  }
+
+  .mobile .workflow-dialog .p-dialog-header {
+    align-items: flex-start;
+  }
+}
+
+@media (max-height: 480px) {
+  .mobile .table-body {
+    min-height: 10rem;
+  }
+
+  .mobile .query-output:has(.query-results) {
+    min-height: 15rem;
+  }
+
+  .mobile .if-root {
+    min-height: 27rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .mobile .query-tools .p-button {
+    padding-inline: 0.25rem;
+    font-size: 0.8125rem;
+  }
+}

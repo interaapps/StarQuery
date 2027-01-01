@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppSettings from '@/components/workspace/AppSettings.vue'
+import { useMobileLayout } from '@/composables/useMobileLayout'
 import { computed, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import ConfirmDialog from 'primevue/confirmdialog'
@@ -8,6 +10,8 @@ import Toast from 'primevue/toast'
 import { useConfirm } from 'primevue/useconfirm'
 import { useToast } from 'primevue/usetoast'
 import { useRoute, useRouter } from 'vue-router'
+import { environment, setEnvironment, workspaceScope } from '@/services/production'
+import type { Environment } from '@/services/workspace-environment'
 import SourcesSidebar from '@/components/SourcesSidebar.vue'
 import { getErrorMessage } from '@/services/error-message'
 import { adminPermissionTargets, projectPermissionTargets } from '@/services/permissions'
@@ -24,6 +28,14 @@ const toast = useToast()
 const confirm = useConfirm()
 const router = useRouter()
 const route = useRoute()
+const { mobile, explorer } = useMobileLayout()
+const hideSidebar = computed(
+  () => route.meta.hideSidebar || (mobile.value && route.name !== 'home'),
+)
+const projectPicker = ref<InstanceType<typeof Popover>>()
+watch(mobile, (enabled) => document.documentElement.classList.toggle('mobile', enabled), {
+  immediate: true,
+})
 
 const sideBarWidth = ref(320)
 const addServerVisible = ref(false)
@@ -58,12 +70,17 @@ const canManageSelectedProjectUsers = computed(() =>
       ])
     : false,
 )
+const editingEnvironment = computed(() => {
+  const server = workspaceStore.currentServer
+  return server && editingProject.value
+    ? environment(workspaceScope(server, editingProject.value.id))
+    : 'Default'
+})
 const projectMenuItems = computed(() => [
   {
-    label: 'Edit workspace',
+    label: canManageSelectedProject.value ? 'Edit workspace' : 'Workspace settings',
     icon: 'ti ti-edit',
     command: openEditProjectDialog,
-    disabled: !canManageSelectedProject.value,
   },
   {
     label: 'Manage users',
@@ -201,16 +218,33 @@ const saveServer = async (payload: { name: string; url: string; kind: 'local' | 
   }
 }
 
-const saveProject = async (payload: { name: string; slug?: string; description?: string }) => {
-  const wasEditing = Boolean(editingProject.value)
+const saveProject = async (input: {
+  name: string
+  slug?: string
+  description?: string
+  environment: Environment
+}) => {
+  const { environment: selectedEnvironment, ...payload } = input
+  const server = workspaceStore.currentServer
+  if (!server) return
+  const existing = editingProject.value
+  const wasEditing = Boolean(existing)
 
   try {
-    if (editingProject.value) {
-      await workspaceStore.updateProject(editingProject.value.id, payload)
-    } else {
-      await workspaceStore.createProject(payload)
+    let project = existing
+    if (!existing) {
+      project = await workspaceStore.createProject(payload)
+    } else if (
+      canManageSelectedProject.value &&
+      (payload.name !== existing.name ||
+        payload.slug !== (existing.slug || undefined) ||
+        payload.description !== (existing.description || undefined))
+    ) {
+      project = await workspaceStore.updateProject(existing.id, payload)
     }
 
+    // Environment is a local preference, independent of shared workspace metadata.
+    if (project) setEnvironment(workspaceScope(server, project.id), selectedEnvironment)
     createProjectVisible.value = false
     editingProject.value = null
 
@@ -231,6 +265,7 @@ const saveProject = async (payload: { name: string; slug?: string; description?:
 }
 
 const selectProject = async (projectId: string) => {
+  projectPicker.value?.hide()
   await workspaceStore.setCurrentProject(projectId)
 }
 
@@ -297,11 +332,13 @@ const removeServer = (server: ServerProfile) => {
 }
 
 const showProjectMenu = (event: MouseEvent, project: ProjectRecord) => {
+  projectPicker.value?.hide()
   selectedProject.value = project
   projectMenu.value?.show(event)
 }
 
 const openCreateProjectDialog = () => {
+  projectPicker.value?.hide()
   if (!canCreateProject.value) {
     return
   }
@@ -311,7 +348,7 @@ const openCreateProjectDialog = () => {
 }
 
 const openEditProjectDialog = () => {
-  if (!selectedProject.value || !canManageSelectedProject.value) return
+  if (!selectedProject.value) return
   editingProject.value = { ...selectedProject.value }
   createProjectVisible.value = true
 }
@@ -359,14 +396,22 @@ const openManageProjectUsersDialog = () => {
   <ConfirmDialog />
 
   <div
-    class="grid h-full"
-    :style="{
-      gridTemplateColumns: `76px ${route.meta?.hideSidebar ? '' : `${sideBarWidth}px`} 1fr`,
-    }"
+    class="grid h-full app-shell"
+    :class="{ 'show-explorer': explorer && !hideSidebar }"
+    :style="
+      mobile
+        ? undefined
+        : {
+            gridTemplateColumns: `var(--app-rail-width, 76px) ${hideSidebar ? '' : `${sideBarWidth}px`} 1fr`,
+          }
+    "
   >
-    <div class="p-2 border-r app-border app-left-rail min-h-0 sidenav-elements">
-      <div class="flex flex-col gap-4 justify-between h-full min-h-0">
-        <div class="flex flex-col gap-2 min-h-0 flex-1">
+    <div
+      v-show="!mobile || explorer || hideSidebar"
+      class="p-2 border-r app-border app-left-rail min-h-0 sidenav-elements"
+    >
+      <div class="rail-content flex flex-col gap-4 justify-between h-full min-h-0">
+        <div v-if="!mobile" class="flex flex-col gap-2 min-h-0 flex-1">
           <router-link to="/" class="hover:scale-110 active:scale-95 transition-all app-logo-link">
             <img
               src="@/assets/logo.svg"
@@ -414,10 +459,75 @@ const openManageProjectUsersDialog = () => {
           </div>
         </div>
 
-        <div class="p-1 mx-auto flex flex-col items-center gap-2">
+        <router-link v-else-if="hideSidebar" to="/" class="flex items-center gap-2 font-semibold">
+          <img src="@/assets/logo.svg" alt="" class="size-8" /> StarQuery
+        </router-link>
+        <template v-else>
+          <button
+            type="button"
+            class="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-sm font-semibold"
+            aria-label="Switch workspace"
+            @click="projectPicker?.toggle($event)"
+          >
+            <i class="ti ti-folders text-lg text-primary-500" />
+            <span class="truncate">{{ workspaceStore.currentProject?.name || 'Workspaces' }}</span>
+            <i class="ti ti-selector opacity-60" />
+          </button>
+          <Popover ref="projectPicker">
+            <div class="w-72 max-w-full">
+              <h2 class="px-2 pb-2 text-sm font-semibold">Workspaces</h2>
+              <div class="max-h-[45dvh] overflow-auto">
+                <div
+                  v-for="project of workspaceStore.projects"
+                  :key="project.id"
+                  class="flex items-center"
+                >
+                  <button
+                    class="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm"
+                    :class="{
+                      'bg-primary-500/10 text-primary-500':
+                        project.id === workspaceStore.currentProjectId,
+                    }"
+                    @click="selectProject(project.id)"
+                  >
+                    <span class="truncate">{{ project.name }}</span>
+                    <i
+                      v-if="project.id === workspaceStore.currentProjectId"
+                      class="ti ti-check ml-auto"
+                    />
+                  </button>
+                  <Button
+                    text
+                    severity="secondary"
+                    icon="ti ti-dots"
+                    :aria-label="'Options for ' + project.name"
+                    @click="showProjectMenu($event, project)"
+                  />
+                </div>
+              </div>
+              <Button
+                v-if="canCreateProject"
+                text
+                size="small"
+                icon="ti ti-plus"
+                label="Create workspace"
+                class="mt-2 w-full justify-start"
+                :disabled="
+                  !workspaceStore.hydrated ||
+                  !workspaceStore.currentServer ||
+                  !!workspaceStore.serverError
+                "
+                @click="openCreateProjectDialog"
+              />
+            </div>
+          </Popover>
+        </template>
+        <div class="rail-actions p-1 mx-auto flex flex-col items-center gap-2">
+          <AppSettings />
           <Button
             v-if="!workspaceStore.isServerSelectionLocked"
             v-tooltip.right="serverTooltip()"
+            aria-label="Select server"
             :icon="`ti ${getServerIcon(workspaceStore.currentServer?.kind)}`"
             severity="secondary"
             rounded
@@ -499,7 +609,13 @@ const openManageProjectUsersDialog = () => {
       </div>
     </div>
 
-    <SourcesSidebar v-if="!route.meta?.hideSidebar" v-model:sidebar-width="sideBarWidth" />
+    <SourcesSidebar
+      v-if="!hideSidebar"
+      v-show="!mobile || explorer"
+      v-model:sidebar-width="sideBarWidth"
+      @create-project="openCreateProjectDialog"
+      :can-create-project="canCreateProject"
+    />
 
     <main class="h-full w-full overflow-hidden">
       <RouterView />
@@ -516,6 +632,8 @@ const openManageProjectUsersDialog = () => {
     v-model:visible="createProjectVisible"
     :mode="editingProject ? 'edit' : 'create'"
     :initial-value="editingProject"
+    :initial-environment="editingEnvironment"
+    :local-only="!!editingProject && !canManageSelectedProject"
     @submit="saveProject"
   />
   <ManageProjectUsersDialog

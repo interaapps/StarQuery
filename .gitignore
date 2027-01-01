@@ -130,3 +130,6 @@ typings/
 
 # Electron-Forge
 out/
+
+# Local bootstrap secrets
+bootstrap.env

@@ -1,0 +1,182 @@
+name: starquery-dev
+
+# Local fixtures only. Keep published ports on loopback.
+x-password: &password ${STARQUERY_DEV_PASSWORD:-starquery-dev}
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 30
+  start_period: 10s
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: starquery
+      MYSQL_USER: starquery
+      MYSQL_PASSWORD: *password
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_MYSQL_PORT:-3308}:3306"
+    volumes:
+      - mysql:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u starquery starquery -e 'SELECT 1'"]
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: starquery
+      POSTGRES_USER: starquery
+      POSTGRES_PASSWORD: *password
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "starquery", "-d", "starquery"]
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: starquery
+      MINIO_ROOT_PASSWORD: *password
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_S3_PORT:-9000}:9000"
+      - "127.0.0.1:${STARQUERY_DEV_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", *password]
+    environment:
+      REDISCLI_AUTH: *password
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.4
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      ELASTIC_PASSWORD: *password
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_ELASTIC_PORT:-9200}:9200"
+    volumes:
+      - elasticsearch:/usr/share/elasticsearch/data
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -fsS -u \"elastic:$$ELASTIC_PASSWORD\" 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=2s'"]
+
+  # The backend build provides the shared Linux toolchain for all three Node services.
+  seed:
+    image: starquery-dev:local
+    pull_policy: never
+    command: ["node", "docker/dev/seed.mjs"]
+    environment:
+      DEV_PASSWORD: *password
+    volumes:
+      - ./docker/dev:/app/docker/dev:ro
+    depends_on:
+      minio: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      elasticsearch: { condition: service_healthy }
+
+  backend:
+    image: starquery-dev:local
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    init: true
+    working_dir: /app/packages/backend
+    command:
+      - nodemon
+      - --legacy-watch
+      - --signal
+      - SIGTERM
+      - --watch
+      - src
+      - --watch
+      - ../types
+      - --watch
+      - /app/docker/dev/bootstrap.json
+      - --ext
+      - ts,mts,json,sql
+      - --exec
+      - node --import tsx
+      - src/index.ts
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      STARQUERY_MODE: hosted
+      STARQUERY_SQL_ADMIN: "${STARQUERY_SQL_ADMIN:-false}"
+      STARQUERY_SERVER_NAME: StarQuery Dev
+      STARQUERY_META_DRIVER: sqlite
+      STARQUERY_META_SQLITE_PATH: /var/lib/starquery/dev.sqlite
+      STARQUERY_BOOTSTRAP_CONFIG_PATH: /app/docker/dev/bootstrap.json
+      DEV_PASSWORD: *password
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_API_PORT:-3000}:3000"
+    volumes:
+      - metadata:/var/lib/starquery
+      - ./packages/backend/src:/app/packages/backend/src:ro
+      - ./packages/types:/app/packages/types:ro
+      - ./docker/dev:/app/docker/dev:ro
+    depends_on:
+      mysql: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+      seed: { condition: service_completed_successfully }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/status').then(r => process.exit(r.ok ? 0 : 1))"]
+
+  frontend:
+    image: starquery-dev:local
+    pull_policy: never
+    init: true
+    working_dir: /app/packages/frontend
+    command: ["vite", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
+    environment:
+      VITE_LOCKED_SERVER_URL: /
+      VITE_LOCKED_SERVER_NAME: StarQuery Dev
+      STARQUERY_DEV_API_TARGET: http://backend:3000
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "300"
+    ports:
+      - "127.0.0.1:${STARQUERY_DEV_WEB_PORT:-5174}:5173"
+    volumes:
+      - ./packages/frontend/src:/app/packages/frontend/src:ro
+      - ./packages/frontend/public:/app/packages/frontend/public:ro
+      - ./packages/frontend/index.html:/app/packages/frontend/index.html:ro
+      - ./packages/frontend/vite.config.ts:/app/packages/frontend/vite.config.ts:ro
+      - ./packages/types:/app/packages/types:ro
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r => process.exit(r.ok ? 0 : 1))"]
+
+volumes:
+  mysql:
+  postgres:
+  minio:
+  redis:
+  elasticsearch:
+  metadata:

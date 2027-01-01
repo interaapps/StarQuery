@@ -223,6 +223,34 @@ export class MongoDbResourceAdapter implements ResourceDataSourceAdapter {
     return this.getDocument(parsed.database, parsed.collection, parsed.documentIdToken)
   }
 
+  async preview(database: string, collection: string, pipeline: Document[]) {
+    const stages = this.deserializeValue(pipeline)
+    const docs = await this.getCollection(database, collection)
+      .aggregate([...stages, { $limit: 50 }], { maxTimeMS: 10000, allowDiskUse: false })
+      .toArray()
+    return { documents: docs.map((doc) => this.serializeValue(doc)) }
+  }
+
+  async changes(database: string, collection: string, token?: Document) {
+    const stream = this.getCollection(database, collection).watch([], {
+      maxAwaitTimeMS: 1800,
+      batchSize: 30,
+      ...(token ? { resumeAfter: this.deserializeValue(token) } : {}),
+    })
+    try {
+      const events = []
+      const until = Date.now() + 3500
+      do {
+        const event = await stream.tryNext()
+        if (!event) break
+        events.push(this.serializeValue(event))
+      } while (events.length < 30 && Date.now() < until)
+      return { events, token: stream.resumeToken ? this.serializeValue(stream.resumeToken) : token }
+    } finally {
+      await stream.close()
+    }
+  }
+
   async queryCollection(input: {
     database: string
     collection: string
@@ -233,10 +261,7 @@ export class MongoDbResourceAdapter implements ResourceDataSourceAdapter {
     limit?: number
   }): Promise<MongoDbQueryResult> {
     const collection = this.getCollection(input.database, input.collection)
-    const filter = ensureRecord(
-      this.deserializeValue(input.filter ?? {}),
-      'filter must be a JSON object',
-    )
+    const filter = ensureRecord(this.deserializeValue(input.filter ?? {}), 'filter must be a JSON object')
     const sort = input.sort ? ensureRecord(this.deserializeValue(input.sort), 'sort must be a JSON object') : undefined
     const projection = input.projection
       ? ensureRecord(this.deserializeValue(input.projection), 'projection must be a JSON object')
@@ -265,16 +290,9 @@ export class MongoDbResourceAdapter implements ResourceDataSourceAdapter {
     }
   }
 
-  async insertDocument(input: {
-    database: string
-    collection: string
-    document: Record<string, unknown>
-  }) {
+  async insertDocument(input: { database: string; collection: string; document: Record<string, unknown> }) {
     const collection = this.getCollection(input.database, input.collection)
-    const document = ensureRecord(
-      this.deserializeValue(input.document),
-      'document must be a JSON object',
-    )
+    const document = ensureRecord(this.deserializeValue(input.document), 'document must be a JSON object')
     const result = await collection.insertOne(document as never)
     const insertedDocument = await collection.findOne({ _id: result.insertedId } as never)
 
@@ -296,10 +314,7 @@ export class MongoDbResourceAdapter implements ResourceDataSourceAdapter {
   }) {
     const collection = this.getCollection(input.database, input.collection)
     const id = this.deserializeValue(input.id)
-    const document = ensureRecord(
-      this.deserializeValue(input.document),
-      'document must be a JSON object',
-    )
+    const document = ensureRecord(this.deserializeValue(input.document), 'document must be a JSON object')
     document._id = id
 
     const result = await collection.replaceOne({ _id: id } as never, document as never)
@@ -319,11 +334,7 @@ export class MongoDbResourceAdapter implements ResourceDataSourceAdapter {
     }
   }
 
-  async deleteDocuments(input: {
-    database: string
-    collection: string
-    ids: unknown[]
-  }) {
+  async deleteDocuments(input: { database: string; collection: string; ids: unknown[] }) {
     const collection = this.getCollection(input.database, input.collection)
     const ids = input.ids.map((id) => this.deserializeValue(id))
 

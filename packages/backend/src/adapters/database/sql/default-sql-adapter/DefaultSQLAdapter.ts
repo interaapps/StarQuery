@@ -62,6 +62,15 @@ export type QueryResult =
     }
 
 export abstract class DefaultSQLAdapter {
+  pinSession?(): void
+  executeIsolated?(
+    statements: { sql: string; params: unknown[] }[],
+    byteLimit?: number,
+  ): Promise<(QueryResult & { elapsedMs?: number; encoded?: string[] })[]>
+  streamRows?(sql: string, params: unknown[], consume: (row: Record<string, unknown>) => void): Promise<QueryResult>
+  async cancelQuery(): Promise<void> {
+    throw new Error('Cancellation unavailable for this driver')
+  }
   abstract connect(): Promise<void>
   abstract close(): Promise<void>
 
@@ -76,7 +85,7 @@ export abstract class DefaultSQLAdapter {
     where?: string
   }): Promise<SQLTableRowPage>
   abstract execute(sql: string, params?: unknown[]): Promise<QueryResult>
-  abstract executeStatements(sql: string): Promise<QueryResult[]>
+  abstract executeStatements(sql: string): Promise<(QueryResult & { elapsedMs?: number })[]>
   abstract createTable(name: string, columns: SQLCreateTableColumnInput[]): Promise<void>
   abstract dropTable(name: string): Promise<void>
   abstract saveTableChanges(input: SQLSaveTableChangesInput): Promise<{

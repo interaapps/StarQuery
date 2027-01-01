@@ -22,20 +22,6 @@ type RedisConfig = {
 
 type RedisModule = typeof RedisNamespace;
 
-function matchesSearch(
-  search: string | undefined,
-  ...values: Array<string | undefined>
-) {
-  if (!search?.trim()) {
-    return true;
-  }
-
-  const needle = search.trim().toLowerCase();
-  return values
-    .filter(Boolean)
-    .some((value) => value!.toLowerCase().includes(needle));
-}
-
 export class RedisResourceAdapter implements ResourceDataSourceAdapter {
   private static readonly require = createRequire(import.meta.url);
   private client!: RedisClientType;
@@ -51,10 +37,7 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
     const transport = this.config.transport;
     const socketHost = transport?.connectHost ?? this.config.host;
     const socketPort = transport?.connectPort ?? this.config.port;
-    const tlsOptions = createNodeTlsOptions(
-      this.config.tls,
-      transport?.serverHost ?? this.config.host,
-    );
+    const tlsOptions = createNodeTlsOptions(this.config.tls, transport?.serverHost ?? this.config.host);
     this.client = createClient({
       socket: isTlsEnabled(this.config.tls)
         ? {
@@ -87,10 +70,7 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
     return this.client.sendCommand(args);
   }
 
-  async list(
-    path: string,
-    options?: ResourceListOptions,
-  ): Promise<ResourceBrowserListing> {
+  async list(path: string, options?: ResourceListOptions): Promise<ResourceBrowserListing> {
     const normalizedPath = path.trim().replace(/^\/+|\/+$/g, "");
     if (!normalizedPath) {
       return this.listKeys(options);
@@ -100,9 +80,7 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
   }
 
   async deletePaths(paths: string[]): Promise<ResourceDeleteResult> {
-    const keys = Array.from(
-      new Set(paths.map((path) => path.trim()).filter(Boolean)),
-    );
+    const keys = Array.from(new Set(paths.map((path) => path.trim()).filter(Boolean)));
     if (!keys.length) {
       return {
         deletedPaths: [],
@@ -118,43 +96,48 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
     };
   }
 
-  private async listKeys(
-    options?: ResourceListOptions,
-  ): Promise<ResourceBrowserListing> {
-    const limit = Math.max(options?.limit ?? 200, 1);
+  private async listKeys(options?: ResourceListOptions): Promise<ResourceBrowserListing> {
+    const limit = Math.min(500, Math.max(options?.limit ?? 200, 1));
     const keys: string[] = [];
     let cursor = options?.cursor ?? "0";
-    const matchPattern = options?.search?.trim()
-      ? `*${options.search.trim()}*`
-      : "*";
+    const matchPattern = options?.search?.trim() ? `*${options.search.trim()}*` : "*";
 
-    while (keys.length < limit) {
+    let scans = 0;
+    while (keys.length < limit && scans++ < 20) {
       const result = await this.client.scan(cursor, {
         MATCH: matchPattern,
         COUNT: Math.min(limit, 500),
       });
       cursor = result.cursor;
-      keys.push(...result.keys);
+      for (const key of result.keys) if (!keys.includes(key)) keys.push(key);
 
       if (cursor === "0") {
         break;
       }
     }
 
+    // SCAN COUNT is a hint. Keep the entire last batch so a cursor cannot skip keys.
     const items: ResourceBrowserItem[] = [];
-    for (const key of keys.slice(0, limit)) {
-      const keyType = await this.client.type(key);
-      if (!matchesSearch(options?.search, key, keyType)) {
-        continue;
-      }
-
-      items.push({
-        id: key,
-        name: key,
-        kind: "item",
-        path: key,
-        description: keyType,
-      });
+    for (let offset = 0; offset < keys.length; offset += 64) {
+      const batch = await Promise.all(
+        keys.slice(offset, offset + 64).map(async (key) => {
+          const [keyType, ttl, bytes] = await Promise.all([
+            this.client.type(key),
+            this.client.pTTL(key).catch(() => null),
+            this.client.sendCommand(["MEMORY", "USAGE", key, "SAMPLES", "5"]).catch(() => null),
+          ]);
+          if (keyType === "none") return;
+          return {
+            id: key,
+            name: key,
+            kind: "item" as const,
+            path: key,
+            description: keyType,
+            metadata: { ttlMs: ttl, bytes: typeof bytes === "number" ? bytes : null },
+          };
+        }),
+      );
+      for (const item of batch) if (item) items.push(item);
     }
 
     return {
@@ -198,10 +181,7 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
       preview = {
         type: "text",
         title: `String • ${key}`,
-        text:
-          typeof stringValue === "string"
-            ? stringValue
-            : String(stringValue ?? ""),
+        text: typeof stringValue === "string" ? stringValue : String(stringValue ?? ""),
       };
     } else if (keyType === "hash") {
       preview = {
@@ -235,7 +215,7 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
       };
     }
 
-    const ttl = await this.client.ttl(key);
+    const ttl = await this.client.ttl(key).catch(() => null);
     details = {
       ...details,
       metadata: {

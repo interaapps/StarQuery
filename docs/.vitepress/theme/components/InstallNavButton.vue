@@ -20,16 +20,14 @@ const platform = ref<PlatformTarget | null>(null)
 const downloadUrl = ref(latestReleaseUrl)
 const isLoading = ref(false)
 
-defineProps<{
+const props = defineProps<{
   large?: boolean
 }>()
 
 const label = computed(() => {
-  if (!platform.value) {
-    return 'Install'
-  }
-
-  return `Install for ${platform.value}`
+  const action = props.large ? 'Download' : 'Install'
+  if (platform.value) return `${action} for ${platform.value}`
+  return props.large ? 'Download StarQuery' : 'Install'
 })
 
 function detectPlatform(): PlatformTarget | null {
@@ -132,6 +130,9 @@ onMounted(() => {
     rel="noreferrer"
     :aria-busy="isLoading"
   >
+    <svg v-if="large" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+    </svg>
     {{ label }}
   </DocsButton>
 </template>

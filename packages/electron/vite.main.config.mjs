@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 
@@ -48,6 +49,7 @@ function copyMetaMigrationsPlugin() {
         return
       }
 
+      fs.copyFileSync(fileURLToPath(new URL('../backend/src/datasources/shared-sql/sqlite-query.cjs',import.meta.url)),path.join(outputDir,'sqlite-query.cjs'))
       const targetPath = path.join(outputDir, 'drizzle')
       fs.rmSync(targetPath, { recursive: true, force: true })
       fs.mkdirSync(path.dirname(targetPath), { recursive: true })
@@ -83,6 +85,8 @@ export default defineConfig({
   resolve: {
     alias: {
       'pg-native': pgNativeShim,
+      // pg-pool lazily requires pg. Keep both sides of that cycle on the CJS entry.
+      pg: createRequire(new URL('../backend/package.json', import.meta.url)).resolve('pg'),
     },
   },
   plugins: [

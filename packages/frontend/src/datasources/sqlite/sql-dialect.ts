@@ -41,9 +41,7 @@ export const sqliteSqlDialect = defineSqlDialect({
     }
   },
   createDefaultTableSchema() {
-    const schema = createDefaultTableSchema()
-    schema.keys = []
-    return schema
+    return createDefaultTableSchema({ idType: 'INTEGER', textType: 'TEXT' })
   },
   getTableSchemaUi(mode) {
     return {

@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { useToast } from 'primevue/usetoast'
+import { getErrorMessage } from '@/services/error-message'
+import { computed, ref } from 'vue'
 import SplitButton from 'primevue/splitbutton'
 import { triggerDataExport, type DataExportFormat } from '@/services/data-export'
 
 const props = withDefaults(
   defineProps<{
+    allRows?: () => Promise<Record<string, unknown>[]>
     fileBaseName: string
     columns: string[]
     rows: Record<string, unknown>[]
@@ -29,7 +32,9 @@ const exportFormats = [
   { label: 'HTML Table', format: 'html' },
 ] as const
 
-const canExport = computed(() => !props.disabled && props.columns.length > 0)
+const busy = ref(false)
+const toast = useToast()
+const canExport = computed(() => !busy.value && !props.disabled && props.columns.length > 0)
 
 const exportItems = computed(() =>
   exportFormats.map((entry) => ({
@@ -38,23 +43,32 @@ const exportItems = computed(() =>
   })),
 )
 
-function exportAs(format: DataExportFormat) {
+async function exportAs(format: DataExportFormat) {
   if (!canExport.value) {
     return
   }
 
-  triggerDataExport(format, {
-    fileBaseName: props.fileBaseName,
-    columns: props.columns,
-    rows: props.rows,
-    tableName: props.tableName,
-  })
+  busy.value = true
+  try {
+    const { columns, fileBaseName, tableName } = props
+    triggerDataExport(format, {
+      fileBaseName,
+      columns,
+      tableName,
+      rows: props.allRows ? await props.allRows() : props.rows,
+    })
+  } catch (e) {
+    toast.add({ severity: 'error', summary: getErrorMessage(e, 'Export failed'), life: 4000 })
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
 <template>
   <SplitButton
-    :label="props.label"
+    :button-props="{ 'aria-label': props.label }"
+    :label="busy ? 'Exporting…' : props.label"
     icon="ti ti-download"
     size="small"
     :severity="props.severity"

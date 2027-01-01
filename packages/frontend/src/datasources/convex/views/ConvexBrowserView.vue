@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { resourceTableKey } from '@/components/table/use-column-relations'
+import { computed, provide, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import GenericTableView from '@/datasources/shared/components/GenericTableView.vue'
@@ -56,7 +57,16 @@ const selectedItem = computed<DataSourceResourceItem | null>(() => {
 
   return listing.value.items[focusedRowIndex.value] ?? null
 })
-const currentTableName = computed(() => (isTableMode.value ? pathSegments.value[0] ?? '' : ''))
+const currentTableName = computed(() => (isTableMode.value ? (pathSegments.value[0] ?? '') : ''))
+provide(
+  resourceTableKey,
+  computed(() => ({
+    ...props.data,
+    tableName: isRootMode.value
+      ? 'tables'
+      : (isDocumentPreviewMode.value ? 'document/' : 'table/') + pathSegments.value[0],
+  })),
+)
 const statusMessage = computed(() => {
   if (isDocumentPreviewMode.value) {
     return listing.value?.preview?.title ?? 'Convex document preview'
@@ -296,7 +306,9 @@ watch(
     :activity-logs="logs"
     empty-log-message="No Convex browser logs yet."
     :read-warning-message="
-      !canBrowse ? 'This server account can open the datasource but cannot load Convex tables.' : null
+      !canBrowse
+        ? 'This server account can open the datasource but cannot load Convex tables.'
+        : null
     "
     :status-message="statusMessage"
     :show-save-button="false"

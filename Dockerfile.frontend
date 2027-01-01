@@ -6,11 +6,13 @@ RUN corepack enable
 
 COPY .npmrc .npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/ ./patches/
 COPY packages/frontend/package.json packages/frontend/package.json
 
 RUN pnpm install --filter frontend... --frozen-lockfile
 
 COPY packages/frontend packages/frontend
+COPY packages/types packages/types
 
 WORKDIR /app/packages/frontend
 

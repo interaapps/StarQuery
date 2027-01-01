@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { confirmProduction } from '@/services/production'
+import { sourceContext } from '@/services/workspace-actions'
+
 import { computed, ref } from 'vue'
 import type { MenuItem } from 'primevue/menuitem'
 import { useConfirm } from 'primevue/useconfirm'
@@ -45,12 +48,19 @@ function showMongoCreateCollectionDialog(database: string) {
 }
 
 async function createMongoCollection(collectionName: string) {
-  if (!props.canWriteSource || !workspaceStore.currentProjectId || !createCollectionDatabase.value) {
+  if (
+    !props.canWriteSource ||
+    !workspaceStore.currentProjectId ||
+    !createCollectionDatabase.value
+  ) {
     return
   }
 
   try {
     const client = await workspaceStore.getClient()
+    const data = sourceContext(props.source)
+    if (!data || !(await confirmProduction(data, 'Create collection ' + collectionName + '?')))
+      return
     await createMongoDbCollection({
       client,
       projectId: workspaceStore.currentProjectId,
@@ -100,6 +110,9 @@ async function deleteMongoCollection(item: DataSourceResourceItem) {
     accept: async () => {
       try {
         const client = await workspaceStore.getClient()
+        const data = sourceContext(props.source)
+        if (!data || !(await confirmProduction(data, 'Delete collection ' + item.path + '?')))
+          return
         await deleteMongoDbCollection({
           client,
           projectId: workspaceStore.currentProjectId!,

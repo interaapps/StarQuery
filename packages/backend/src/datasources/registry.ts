@@ -40,7 +40,7 @@ export const DATA_SOURCE_MODULES = {
 } satisfies DataSourceModuleRegistry
 
 export function isKnownDataSourceType(value: string): value is DataSourceType {
-  return value in DATA_SOURCE_MODULES
+  return typeof value === 'string' && Object.hasOwn(DATA_SOURCE_MODULES, value)
 }
 
 export function getDataSourceModule(type: DataSourceType): DataSourceModule {

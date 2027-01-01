@@ -51,6 +51,42 @@ async function createMongoAdapter(
   }
 }
 
+export function validPreview(pipeline: unknown): pipeline is Record<string, unknown>[] {
+  const stages = new Set([
+    '$match',
+    '$project',
+    '$group',
+    '$unwind',
+    '$sort',
+    '$limit',
+    '$skip',
+    '$addFields',
+    '$set',
+    '$unset',
+    '$count',
+    '$sample',
+    '$sortByCount',
+    '$lookup',
+    '$replaceRoot',
+    '$replaceWith',
+    '$bucket',
+    '$bucketAuto',
+    '$facet',
+  ])
+  const safe = (input: unknown): boolean =>
+    !input ||
+    typeof input !== 'object' ||
+    Object.entries(input).every(
+      ([key, v]) => !['$out', '$merge', '$where', '$function', '$accumulator'].includes(key) && safe(v),
+    )
+  return (
+    Array.isArray(pipeline) &&
+    pipeline.length <= 40 &&
+    pipeline.every(
+      (stage) => isRecord(stage) && Object.keys(stage).length === 1 && stages.has(Object.keys(stage)[0]) && safe(stage),
+    )
+  )
+}
 export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
   app.post('/api/projects/:projectId/sources/:sourceId/mongodb/query', async (req, res) => {
     const authReq = req as AuthenticatedRequest
@@ -62,9 +98,7 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceReadPermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceReadPermissionTargets(source.projectId, source.id))) {
       return
     }
 
@@ -97,6 +131,18 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
 
     try {
       await adapter.connect()
+      if (req.body.mode === 'pipeline') {
+        if (!validPreview(req.body.pipeline)) {
+          res.status(400).json({ error: 'Invalid or unsupported preview stage' })
+          return
+        }
+        res.json(await adapter.preview(target.database, target.collection, req.body.pipeline))
+        return
+      }
+      if (req.body.mode === 'changes') {
+        res.json(await adapter.changes(target.database, target.collection, req.body.token))
+        return
+      }
       res.json(
         await adapter.queryCollection({
           ...target,
@@ -125,9 +171,7 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))) {
       return
     }
 
@@ -165,9 +209,7 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))) {
       return
     }
 
@@ -206,9 +248,7 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))) {
       return
     }
 
@@ -247,9 +287,7 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))) {
       return
     }
 
@@ -282,9 +320,7 @@ export function registerMongoDbSourceRoutes(app: Express, context: AppContext) {
       return
     }
 
-    if (
-      !requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))
-    ) {
+    if (!requirePermission(authReq, res, dataSourceWritePermissionTargets(source.projectId, source.id))) {
       return
     }
 

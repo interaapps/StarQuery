@@ -102,7 +102,11 @@ export function registerElasticsearchSourceRoutes(app: Express, context: AppCont
 
     try {
       await adapter.connect()
-      res.json(await adapter.searchIndex(index.trim(), searchRequest))
+      res.json(
+        req.body.mode === 'inspect'
+          ? await adapter.inspect(index.trim())
+          : await adapter.searchIndex(index.trim(), searchRequest),
+      )
     } catch (error) {
       sendSourceError(res, error, 'The Elasticsearch query could not be executed')
     } finally {

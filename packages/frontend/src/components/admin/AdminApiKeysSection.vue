@@ -1,65 +1,82 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import Button from 'primevue/button'
-import type { AdminApiKeyRecord, AdminUserRecord } from '@/types/admin'
-
-const props = defineProps<{
-  apiKeys: AdminApiKeyRecord[]
-  users: AdminUserRecord[]
-  canManageApiKeys: boolean
-}>()
-
-defineEmits<{
-  remove: [apiKey: AdminApiKeyRecord]
-}>()
-
-const userEmailMap = computed(() => new Map(props.users.map((user) => [user.id, user.email])))
+import type { AdminApiKeyRecord } from '@/types/admin'
+import AdminList from './AdminList.vue'
+defineProps<{ revision: number; canManageApiKeys: boolean }>()
+defineEmits<{ remove: [apiKey: AdminApiKeyRecord] }>()
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 </script>
-
 <template>
-  <section>
-    <div class="flex items-center justify-between gap-3 mb-3">
-      <div>
-        <h2 class="text-lg font-semibold">API Keys</h2>
-        <p class="text-sm opacity-70">
-          Use these keys for automation or external provisioning calls.
-        </p>
-      </div>
-    </div>
-
-    <div class="rounded-2xl border app-border overflow-hidden">
-      <div
-        v-for="apiKey of apiKeys"
-        :key="apiKey.id"
-        class="grid grid-cols-[1.4fr_1fr_1fr_auto] gap-4 px-4 py-3 border-b last:border-b-0 app-border items-center"
-      >
-        <div>
-          <div class="font-medium">{{ apiKey.name }}</div>
-          <div class="text-sm opacity-65">
-            {{ userEmailMap.get(apiKey.userId) || apiKey.userId }}
-          </div>
-        </div>
-
-        <div class="mono text-sm opacity-70">{{ apiKey.tokenPrefix }}</div>
-
-        <div class="text-sm opacity-70">
-          {{
-            apiKey.expiresAt
-              ? `Expires ${new Date(apiKey.expiresAt).toLocaleString()}`
-              : 'No expiry'
-          }}
-        </div>
-
-        <Button
-          v-if="canManageApiKeys"
-          size="small"
-          icon="ti ti-trash"
-          text
-          rounded
-          severity="secondary"
-          @click="$emit('remove', apiKey)"
-        />
-      </div>
-    </div>
-  </section>
+  <AdminList
+    v-slot="{ records }"
+    section="api-keys"
+    :revision="revision"
+    search="Search by key, prefix or owner"
+    :filters="{ '': 'All keys', active: 'Active', expired: 'Expired', permanent: 'No expiry' }"
+    empty="No API keys yet"
+    icon="ti ti-key"
+  >
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th class="w-[27%]">API key</th>
+          <th>Owner</th>
+          <th class="w-[18%]">Last used</th>
+          <th class="w-[18%]">Expires</th>
+          <th class="w-16"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="key in records" :key="key.id">
+          <td>
+            <div class="identity">
+              <span class="avatar rounded-lg"><i class="ti ti-key text-lg" /></span>
+              <span class="min-w-0"
+                ><span class="title-line" :title="key.name">{{ key.name }}</span
+                ><span class="sub-line mono">{{ key.tokenPrefix }}…</span></span
+              >
+            </div>
+          </td>
+          <td data-label="Owner">
+            <div class="min-w-0">
+              <div class="truncate" :title="key.email">{{ key.email }}</div>
+              <span class="sub-line" v-if="key.disabled">Disabled</span>
+            </div>
+          </td>
+          <td data-label="Last used">
+            <span
+              class="muted"
+              :title="key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString() : ''"
+              >{{ key.lastUsedAt ? date.format(Date.parse(key.lastUsedAt)) : 'Never' }}</span
+            >
+          </td>
+          <td data-label="Expires">
+            <span
+              v-if="key.expiresAt"
+              :title="new Date(key.expiresAt).toLocaleString()"
+              :class="{ 'text-red-500': Date.parse(key.expiresAt) <= Date.now() }"
+            >
+              {{
+                Date.parse(key.expiresAt) <= Date.now()
+                  ? 'Expired'
+                  : date.format(Date.parse(key.expiresAt))
+              }} </span
+            ><span v-else class="muted">No expiry</span>
+          </td>
+          <td class="actions">
+            <Button
+              v-if="canManageApiKeys"
+              size="small"
+              text
+              severity="secondary"
+              icon="ti ti-trash"
+              :aria-label="'Revoke ' + key.name"
+              v-tooltip.top="'Revoke key'"
+              @click="$emit('remove', key)"
+            />
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </AdminList>
 </template>

@@ -1,24 +1,13 @@
 ---
 layout: home
+markdownStyles: false
+pageClass: sq-landing
+title: StarQuery
+description: Query databases, build live dashboards and automate tasks with StarQuery, an open-source workspace for desktop and web. Explore the optional desktop AI agent.
 ---
 
+<script setup>
+import HomeHero from './.vitepress/theme/components/HomeHero.vue'
+</script>
+
 <HomeHero />
-
-<HomeScreenshotShowcase />
-
-<br>
-<h2 class="text-center !text-4xl !pt-14">Run in on your server</h2>
-
-<img class="w-full !max-w-2xl mx-auto border-t-0" src="/screenshot-selfhosted.png">
-
-<div class="flex justify-center">
-    <DocsButton large href="/deploy/hosted">
-        Host it on your Server
-    </DocsButton>
-</div>
-
-## Start Here
-
-- New to the project? Go to [Getting Started](/guide/getting-started).
-- Want to self-host quickly? Use [Docker Deployment](/deploy/docker).
-- Need configuration details? Open [Configuration Reference](/reference/configuration).

@@ -31,6 +31,7 @@ export type RegisteredSqlDialect = {
   quoteIdentifier(identifier: string): string
   buildTableQuery(input: {
     tableName: string
+    schema?: string
     orderByClause?: string
     fallbackOrderByClause: string
     page: number

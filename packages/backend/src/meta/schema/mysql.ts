@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, int, mysqlTable, primaryKey, text, timestamp, unique, varchar } from 'drizzle-orm/mysql-core'
+import { boolean, int, mediumtext, mysqlTable, primaryKey, text, timestamp, unique, varchar } from 'drizzle-orm/mysql-core'
 export const mysqlUsers = mysqlTable('users', {
   id: varchar('id', { length: 36 }).notNull().primaryKey(),
   email: varchar('email', { length: 255 }).notNull().unique(),
@@ -89,7 +89,45 @@ export const mysqlDataSources = mysqlTable(
   (table) => [unique('data_sources_project_name_unique').on(table.projectId, table.name)],
 )
 
+export const mysqlSavedSql = mysqlTable(
+  'saved_sql',
+  {
+    id: varchar('id', { length: 36 }).notNull().primaryKey(),
+    sourceId: varchar('source_id', { length: 36 })
+      .notNull()
+      .references(() => mysqlDataSources.id, { onDelete: 'cascade' }),
+    userId: varchar('user_id', { length: 36 }).references(() => mysqlUsers.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 10 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    nameKey: varchar('name_key', { length: 300 }).notNull(),
+    query: mediumtext('query').notNull(),
+    revision: varchar('revision', { length: 36 }).notNull(),
+  },
+  (table) => [unique('saved_sql_source_kind_name_unique').on(table.sourceId, table.kind, table.nameKey)],
+)
+
+export const mysqlInterfaces = mysqlTable('interfaces', {
+  id: varchar('id', { length: 36 }).notNull().primaryKey(),
+  projectId: varchar('project_id', { length: 36 }).notNull().references(() => mysqlProjects.id, { onDelete: 'cascade' }),
+  ownerId: varchar('owner_id', { length: 36 }).references(() => mysqlUsers.id, { onDelete: 'cascade' }),
+  revision: varchar('revision', { length: 36 }).notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  publishedName: varchar('published_name', { length: 120 }),
+  access: mediumtext('access_json').notNull(),
+  draft: mediumtext('draft_json').notNull(),
+  history: mediumtext('history_json').notNull(),
+})
+
+export const mysqlWorkflows = mysqlTable('workflows', {
+  id: varchar('id', { length: 36 }).notNull().primaryKey(),
+  projectId: varchar('project_id', { length: 36 }).notNull().references(() => mysqlProjects.id, { onDelete: 'cascade' }),
+  revision: varchar('revision', { length: 36 }).notNull(),
+  definition: mediumtext('definition_json').notNull(),
+})
+
 export const mysqlMetaSchema = {
+  workflows: mysqlWorkflows,
+  interfaces: mysqlInterfaces,
   users: mysqlUsers,
   roles: mysqlRoles,
   userRoles: mysqlUserRoles,
@@ -97,4 +135,5 @@ export const mysqlMetaSchema = {
   oidcStates: mysqlOidcStates,
   projects: mysqlProjects,
   dataSources: mysqlDataSources,
+  savedSql: mysqlSavedSql,
 }

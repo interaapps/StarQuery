@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import ObjectTools from './ObjectTools.vue'
+import { confirmProduction } from '@/services/production'
+
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
@@ -65,6 +69,7 @@ const listing = ref<DataSourceResourceListing | null>(null)
 const selectedListing = ref<DataSourceResourceListing | null>(null)
 const currentFolderPath = ref('')
 const selectedItemPath = ref('')
+const { mobile } = useMobileLayout()
 const selectedResources = ref<DataSourceResourceItem[]>([])
 const searchInput = ref('')
 const appliedSearch = ref('')
@@ -206,12 +211,13 @@ async function loadSelection(path = selectedItemPath.value) {
 
   isLoadingPreview.value = true
   try {
-    selectedListing.value = await loadDataSourceResources({
+    const selection = await loadDataSourceResources({
       client,
       projectId: props.data.projectId,
       sourceId: props.data.sourceId,
       path,
     })
+    if (path === selectedItemPath.value) selectedListing.value = selection
   } catch (error) {
     const detail = getErrorMessage(error, 'The selected object could not be previewed')
     toast.add({
@@ -327,10 +333,11 @@ async function deleteResources(items?: DataSourceResourceItem[]) {
     return
   }
 
+  if (!(await confirmProduction(props.data, 'Delete selected objects?', targets.join('\n')))) return
   isDeleting.value = true
 
   try {
-    const response = await deleteDataSourceResources({
+    await deleteDataSourceResources({
       client,
       projectId: props.data.projectId,
       sourceId: props.data.sourceId,
@@ -378,6 +385,10 @@ async function handleFileSelection(event: Event) {
   }
 
   const targetPath = joinResourcePath(currentFolderPath.value, file.name)
+  if (!(await confirmProduction(props.data, 'Upload to ' + targetPath + '?'))) {
+    input.value = ''
+    return
+  }
   isUploading.value = true
 
   try {
@@ -406,6 +417,7 @@ async function handleFileSelection(event: Event) {
 }
 
 async function createObject(payload: { path: string; content: string; contentType: string }) {
+  if (!(await confirmProduction(props.data, 'Write object ' + payload.path + '?'))) return
   isUploading.value = true
 
   try {
@@ -451,8 +463,8 @@ watch(
 </script>
 
 <template>
-  <div class="h-full flex flex-col">
-    <div class="border-b app-border px-4 py-2 flex items-center gap-3">
+  <div class="storage-browser h-full flex flex-col">
+    <div class="resource-header border-b app-border px-4 py-2 flex items-center gap-3">
       <div class="min-w-0 flex items-center gap-1 overflow-auto text-sm">
         <button
           v-for="(item, index) in breadcrumbSegments"
@@ -465,6 +477,16 @@ watch(
         </button>
       </div>
       <div class="ml-auto flex items-center gap-2">
+        <ObjectTools
+          v-if="listing && canBrowseSource"
+          :key="currentFolderPath"
+          :items="listing.items"
+          :data="data"
+          :path="selectedItemPath"
+          :can-write="canWriteSource"
+          @select="previewItem"
+          @refresh="refreshCurrentView"
+        />
         <Button
           size="small"
           icon="ti ti-arrow-up"
@@ -478,6 +500,7 @@ watch(
           class="w-[14rem]"
           placeholder="Search current folder"
           @keydown.enter.prevent="applySearch"
+          @keydown.esc.prevent="clearSearch"
           size="small"
         />
         <Button
@@ -494,7 +517,7 @@ watch(
       This server account is not allowed to browse this datasource.
     </Message>
 
-    <div class="border-b app-border px-3 py-2 flex items-center justify-between gap-3">
+    <div class="resource-header border-b app-border px-3 py-2 flex items-center justify-between gap-3">
       <div class="min-w-0">
         <div class="text-xs uppercase tracking-[0.16em] opacity-55 mono">Object Storage</div>
         <div class="text-sm truncate">{{ currentFolderPath || 'Buckets' }}</div>
@@ -545,8 +568,8 @@ watch(
       </div>
     </div>
 
-    <div class="min-h-0 flex flex-1 overflow-hidden">
-      <div class="min-h-0 min-w-0 flex-1 border-r app-border">
+    <div class="resource-panes min-h-0 flex flex-1 overflow-hidden">
+      <div v-show="!mobile || !selectedItemPath" class="min-h-0 min-w-0 flex-1 border-r app-border">
         <ObjectStorageResourceTable
           v-model:selection="selectedResources"
           :items="listing?.items ?? []"
@@ -563,13 +586,26 @@ watch(
       </div>
 
       <ResizeKnob
+        v-if="!mobile"
         v-model:width="previewPanelWidth"
         :min-width="220"
         invert
         class="border-r app-border"
       />
 
-      <div :style="{ width: `${previewPanelWidth}px` }" class="min-h-0 min-w-0 shrink-0">
+      <div
+        v-show="!mobile || selectedItemPath"
+        :style="{ width: mobile ? '100%' : `${previewPanelWidth}px` }"
+        class="object-preview min-h-0 min-w-0 shrink-0"
+      >
+        <Button
+          v-if="mobile"
+          size="small"
+          text
+          icon="ti ti-arrow-left"
+          label="Back to objects"
+          @click="selectedItemPath = ''; selectedListing = null"
+        />
         <ObjectStoragePreviewPanel
           :listing="activeListing"
           :loading="isLoadingPreview"

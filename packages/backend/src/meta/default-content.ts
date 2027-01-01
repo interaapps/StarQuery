@@ -1,4 +1,4 @@
-import { createPasswordHash } from '../auth/passwords.ts'
+import { createPasswordHash, verifyPasswordHash } from '../auth/passwords.ts'
 import type { AppConfig } from '../config/app-config.ts'
 import type { MetaDatabaseConnection } from './connection.ts'
 import { createProject, listProjects } from './repositories/projects-repository.ts'
@@ -38,10 +38,10 @@ async function ensureSeedAdminUser(config: AppConfig, connection: MetaDatabaseCo
   }
 
   const adminRole = await ensureAdminRole(connection)
-  const password = createPasswordHash(seedAdmin.password)
   const existing = await getUserByEmail(connection, email)
 
   if (!existing) {
+    const password = createPasswordHash(seedAdmin.password)
     const user = await createUser(connection, {
       email,
       name: seedAdmin.name.trim() || 'Admin',
@@ -54,15 +54,22 @@ async function ensureSeedAdminUser(config: AppConfig, connection: MetaDatabaseCo
     return
   }
 
-  const roleIds = Array.from(new Set([...(await listUserRoleIds(connection, existing.id)), adminRole.id]))
-
-  await updateUser(connection, existing.id, {
-    name: seedAdmin.name.trim() || existing.name,
-    passwordHash: password.hash,
-    passwordSalt: password.salt,
-    disabled: false,
-  })
-  await setUserRoleIds(connection, existing.id, roleIds)
+  const roleIds = await listUserRoleIds(connection, existing.id)
+  const name = seedAdmin.name.trim() || existing.name
+  const unchanged =
+    existing.passwordSalt &&
+    existing.passwordHash &&
+    verifyPasswordHash(seedAdmin.password, existing.passwordSalt, existing.passwordHash)
+  if (!unchanged || existing.disabled || name !== existing.name) {
+    const password = unchanged ? null : createPasswordHash(seedAdmin.password)
+    await updateUser(connection, existing.id, {
+      name,
+      passwordHash: password?.hash,
+      passwordSalt: password?.salt,
+      disabled: false,
+    })
+  }
+  if (!roleIds.includes(adminRole.id)) await setUserRoleIds(connection, existing.id, [...roleIds, adminRole.id])
 }
 
 async function ensureDefaultProject(connection: MetaDatabaseConnection) {
@@ -79,8 +86,12 @@ async function ensureDefaultProject(connection: MetaDatabaseConnection) {
   })
 }
 
-export async function ensureDefaultMetaContent(config: AppConfig, connection: MetaDatabaseConnection) {
+export async function ensureDefaultMetaContent(
+  config: AppConfig,
+  connection: MetaDatabaseConnection,
+  defaultProject: boolean,
+) {
   await ensureAdminRole(connection)
   await ensureSeedAdminUser(config, connection)
-  await ensureDefaultProject(connection)
+  if (defaultProject) await ensureDefaultProject(connection)
 }

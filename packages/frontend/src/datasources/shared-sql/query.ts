@@ -10,6 +10,7 @@ export function quoteIdentifier(identifier: string, sourceType: DataSourceType) 
 export function buildTableQuery(input: {
   sourceType: DataSourceType
   tableName: string
+  schema?: string
   orderByClause?: string
   fallbackOrderByClause: string
   page: number
@@ -18,6 +19,7 @@ export function buildTableQuery(input: {
 }) {
   return getSqlDialect(input.sourceType).buildTableQuery({
     tableName: input.tableName,
+    schema: input.schema,
     orderByClause: input.orderByClause,
     fallbackOrderByClause: input.fallbackOrderByClause,
     page: input.page,

@@ -26,7 +26,7 @@ const props = withDefaults(
 )
 
 const selection = defineModel<DataSourceResourceItem[]>('selection', {
-  default: [],
+  default: () => [],
 })
 
 const emit = defineEmits<{

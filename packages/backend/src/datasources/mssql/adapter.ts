@@ -155,7 +155,8 @@ export class MssqlSqlAdapter extends ParameterizedSqlAdapter {
   }
 
   protected async runStatement(sqlText: string, params: unknown[] = []) {
-    await this.createRequest(params).query(sqlText)
+    const { rowsAffected } = await this.createRequest(params).query(sqlText)
+    return rowsAffected.length === 1 ? rowsAffected[0] : 0
   }
 
   async getTables() {
@@ -242,7 +243,7 @@ export class MssqlSqlAdapter extends ParameterizedSqlAdapter {
     const sortBy =
       input.sortBy && details.columns.find((column) => column.name === input.sortBy)
         ? input.sortBy
-        : details.primaryKeys[0] ?? details.columns[0]?.name
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const whereSql = whereClause ? ` WHERE ${whereClause}` : ''
@@ -272,8 +273,16 @@ export class MssqlSqlAdapter extends ParameterizedSqlAdapter {
     }
   }
 
-  async execute(sqlText: string): Promise<QueryResult> {
-    const result = await this.pool.request().query(sqlText)
+  private activeRequest?: mssql.Request
+  async cancelQuery() {
+    this.activeRequest?.cancel()
+  }
+  async execute(sqlText: string, params: unknown[] = []): Promise<QueryResult> {
+    const request = this.createRequest(params)
+    this.activeRequest = request
+    const result = await request.query(sqlText).finally(() => {
+      this.activeRequest = undefined
+    })
 
     if (Array.isArray(result.recordset)) {
       return createSelectResultFromRows(result.recordset as Record<string, unknown>[])

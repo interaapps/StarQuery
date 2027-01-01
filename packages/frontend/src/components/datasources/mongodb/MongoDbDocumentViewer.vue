@@ -76,6 +76,7 @@ const headerLabel = computed(() =>
 
       <JsonEditor
         v-model="documentJson"
+        :read-only="!canWrite || loading"
         class="h-full"
         height="100%"
         min-height="100%"

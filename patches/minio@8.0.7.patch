@@ -1,0 +1,74 @@
+diff --git a/dist/main/helpers.js b/dist/main/helpers.js
+--- a/dist/main/helpers.js
++++ b/dist/main/helpers.js
+@@ -7,5 +7,5 @@
+ var fs = _interopRequireWildcard(require("fs"), true);
+ var path = _interopRequireWildcard(require("path"), true);
+-var querystring = _interopRequireWildcard(require("query-string"), true);
++var querystring = require("query-string").default;
+ var errors = _interopRequireWildcard(require("./errors.js"), true);
+ var _helper = require("./internal/helper.js");
+diff --git a/dist/main/internal/client.js b/dist/main/internal/client.js
+--- a/dist/main/internal/client.js
++++ b/dist/main/internal/client.js
+@@ -14,5 +14,5 @@
+ var _browserOrNode = require("browser-or-node");
+ var _lodash = require("lodash");
+-var qs = _interopRequireWildcard(require("query-string"), true);
++var qs = require("query-string").default;
+ var _xml2js = require("xml2js");
+ var _CredentialProvider = require("../CredentialProvider.js");
+diff --git a/dist/main/notification.js b/dist/main/notification.js
+--- a/dist/main/notification.js
++++ b/dist/main/notification.js
+@@ -5,5 +5,5 @@
+ });
+ var _eventemitter = require("eventemitter3");
+-var _Parser = require("stream-json/jsonl/Parser.js");
++var _Parser = require("stream-json/jsonl/parser.js").default;
+ var _helpers = require("./helpers.js");
+ var _helper = require("./internal/helper.js");
+@@ -197,5 +197,5 @@
+       query
+     }, '', [200], region).then(response => {
+-      const asm = _Parser.make();
++      const asm = _Parser.asStream();
+       (0, _helper.pipesetup)(response, asm).on('data', data => {
+         // Data is flushed periodically (every 5 seconds), so we should
+diff --git a/dist/esm/helpers.mjs b/dist/esm/helpers.mjs
+--- a/dist/esm/helpers.mjs
++++ b/dist/esm/helpers.mjs
+@@ -1,5 +1,5 @@
+ import * as fs from "fs";
+ import * as path from "path";
+-import * as querystring from 'query-string';
++import querystring from 'query-string';
+ import * as errors from "./errors.mjs";
+ import { getEncryptionHeaders, isEmpty, isEmptyObject, isNumber, isObject, isString, isValidBucketName, isValidObjectName } from "./internal/helper.mjs";
+diff --git a/dist/esm/internal/client.mjs b/dist/esm/internal/client.mjs
+--- a/dist/esm/internal/client.mjs
++++ b/dist/esm/internal/client.mjs
+@@ -9,5 +9,5 @@
+ import { isBrowser } from 'browser-or-node';
+ import _ from 'lodash';
+-import * as qs from 'query-string';
++import qs from 'query-string';
+ import xml2js from 'xml2js';
+ import { CredentialProvider } from "../CredentialProvider.mjs";
+diff --git a/dist/esm/notification.mjs b/dist/esm/notification.mjs
+--- a/dist/esm/notification.mjs
++++ b/dist/esm/notification.mjs
+@@ -16,5 +16,5 @@
+ 
+ import { EventEmitter } from 'eventemitter3';
+-import jsonLineParser from 'stream-json/jsonl/Parser.js';
++import jsonLineParser from 'stream-json/jsonl/parser.js';
+ import { DEFAULT_REGION } from "./helpers.mjs";
+ import { pipesetup, uriEscape } from "./internal/helper.mjs";
+@@ -177,5 +177,5 @@
+       query
+     }, '', [200], region).then(response => {
+-      const asm = jsonLineParser.make();
++      const asm = jsonLineParser.asStream();
+       pipesetup(response, asm).on('data', data => {
+         // Data is flushed periodically (every 5 seconds), so we should

@@ -53,5 +53,5 @@ export function getSourceErrorResponse(error: unknown, fallback: string): Source
 }
 
 export function sendSourceError(res: Response, error: unknown, fallback: string, status = 400) {
-  res.status(status).json(getSourceErrorResponse(error, fallback))
+  res.status(status).json(status >= 500 ? { error: fallback } : getSourceErrorResponse(error, fallback))
 }

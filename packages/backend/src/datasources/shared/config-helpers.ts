@@ -1,10 +1,16 @@
+// Whitespace is part of a password, including when it comes from a bootstrap variable.
+function normalizeString(key: string, value: string) {
+  return key === 'password' ? value : value.trim()
+}
+
 export function requireString(config: Record<string, unknown>, key: string, label = key) {
   const value = config[key]
-  if (typeof value !== 'string' || !value.trim()) {
+  const normalized = typeof value === 'string' ? normalizeString(key, value) : ''
+  if (!normalized) {
     throw new Error(`Datasource config requires ${label}`)
   }
 
-  return value.trim()
+  return normalized
 }
 
 export function optionalString(config: Record<string, unknown>, key: string) {
@@ -13,7 +19,7 @@ export function optionalString(config: Record<string, unknown>, key: string) {
     return undefined
   }
 
-  return String(value).trim() || undefined
+  return normalizeString(key, String(value)) || undefined
 }
 
 export function requirePort(config: Record<string, unknown>, fallback: number, key = 'port') {

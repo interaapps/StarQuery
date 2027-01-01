@@ -44,7 +44,7 @@ export const clickHouseSqlDialect = defineSqlDialect({
     }
   },
   createDefaultTableSchema() {
-    return createDefaultTableSchema()
+    return createDefaultTableSchema({ idType: 'UInt64', textType: 'String', identity: false })
   },
   getTableSchemaUi(mode) {
     return {

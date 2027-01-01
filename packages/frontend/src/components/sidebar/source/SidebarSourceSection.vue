@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import Button from 'primevue/button'
 import LogoLoadingSpinner from '@/components/LogoLoadingSpinner.vue'
+import { useMobileLayout } from '@/composables/useMobileLayout'
+const { mobile } = useMobileLayout()
 
 const expanded = defineModel<boolean>('expanded', { required: true })
 
@@ -10,6 +12,7 @@ const props = withDefaults(
     sourceIcon: string
     name: string
     actionIcon: string
+    actionLabel?: string
     actionDisabled?: boolean
     collapsible?: boolean
   }>(),
@@ -28,7 +31,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="rounded-xl border border-transparent transition-colors hover:app-border">
+  <div class="source-section rounded-xl border border-transparent transition-colors hover:app-border">
     <div class="flex items-center justify-between gap-2 px-1 py-1">
       <Button
         class="flex flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 pr-1"
@@ -51,6 +54,8 @@ const emit = defineEmits<{
 
       <Button
         :icon="props.actionIcon"
+        :aria-label="props.actionLabel"
+        :title="props.actionLabel"
         size="small"
         rounded
         text
@@ -58,6 +63,14 @@ const emit = defineEmits<{
         class="h-[1.75rem] w-[1.75rem]"
         :disabled="props.actionDisabled"
         @click="emit('action')"
+      />
+      <Button
+        v-if="mobile && $slots.overlay"
+        icon="ti ti-dots"
+        :aria-label="'Options for ' + props.name"
+        severity="secondary"
+        text
+        @click="emit('sourceContextmenu', $event)"
       />
     </div>
 

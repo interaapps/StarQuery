@@ -2,7 +2,15 @@ import type { DataSourceBrowserTabData } from '@/types/datasources'
 import type { DataSourceQueryTabData } from '@/types/query-console'
 import type { SQLQueryTabData, SQLTableTabData } from '@/types/sql'
 
+export type InterfaceTab = Pick<SQLQueryTabData, 'serverId' | 'serverUrl' | 'projectId' | 'sourceName' | 'sourceId'> & {
+  entryId?: string
+  seed?: { source: string; table: string }
+}
+
 export type WorkspaceTabDataMap = {
+  'agent.chat': Pick<SQLQueryTabData, 'serverId' | 'serverUrl' | 'projectId' | 'sourceName' | 'sourceId'>
+  'interface': InterfaceTab
+  'database.sql.schema': SQLQueryTabData
   'database.sql.query': SQLQueryTabData
   'database.sql.table': SQLTableTabData
   'datasource.query': DataSourceQueryTabData
@@ -16,7 +24,10 @@ export type WorkspaceTab<TType extends WorkspaceTabType = WorkspaceTabType> = {
   name: string
   type: TType
   data: WorkspaceTabDataMap[TType]
+  transaction?: boolean
   dirty?: boolean
+  pinned?: boolean
+  draftSql?: string
 }
 
 export function isSqlTableTab(tab: WorkspaceTab): tab is WorkspaceTab<'database.sql.table'> {

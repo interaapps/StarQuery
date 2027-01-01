@@ -1,13 +1,5 @@
 import type { SQLEditTableColumnDraft } from '@/types/sql'
-import type {
-  TableCheckDraft,
-  TableColumnDraft,
-  TableForeignKeyDraft,
-  TableIndexDraft,
-  TableKeyDraft,
-  TableTriggerDraft,
-  TableVirtualColumnDraft,
-} from '@/types/table-schema'
+import type { TableColumnDraft } from '@/types/table-schema'
 import { quoteSqlIdentifier } from '@/datasources/shared-sql/dialect'
 import { defineSqlTableSchemaDialect } from '@/datasources/shared-sql/schema/dialect-types'
 import { normalizeDefaultValue } from '@/datasources/shared-sql/schema/utils'
@@ -83,16 +75,16 @@ export const clickHouseTableSchemaDialect = defineSqlTableSchemaDialect({
   buildVirtualColumnDefinition() {
     unsupportedEdit('virtual columns')
   },
-  buildKeyDefinition(_key: TableKeyDraft) {
+  buildKeyDefinition() {
     unsupportedEdit('keys')
   },
-  buildForeignKeyDefinition(_foreignKey: TableForeignKeyDraft) {
+  buildForeignKeyDefinition() {
     unsupportedEdit('foreign keys')
   },
-  buildCheckDefinition(_check: TableCheckDraft) {
+  buildCheckDefinition() {
     unsupportedEdit('checks')
   },
-  buildIndexStatement(_tableName: string, _index: TableIndexDraft) {
+  buildIndexStatement() {
     unsupportedEdit('indexes')
   },
   buildDropKeyStatement() {

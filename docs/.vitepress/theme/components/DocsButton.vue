@@ -23,7 +23,7 @@ const props = withDefaults(
 const classes = computed(() => {
   const base =
     'inline-flex items-center justify-center whitespace-nowrap rounded-full !no-underline transition-all active:scale-95'
-  const size = props.large ? 'px-8 py-3 !text-xl font-bold tracking-[-0.02em]' : 'px-4 py-[0.3rem] text-[0.92rem] font-bold tracking-[-0.01em]'
+  const size = props.large ? 'px-5 py-3 gap-2 text-base font-bold tracking-[-0.02em]' : 'px-4 py-[0.3rem] text-[0.92rem] font-bold tracking-[-0.01em]'
 
   if (props.variant === 'secondary') {
     return [
@@ -36,7 +36,7 @@ const classes = computed(() => {
   return [
     base,
     size,
-    'border border-transparent bg-primary-500 !text-white hover:scale-110 hover:bg-primary-600',
+    'border border-transparent bg-primary-500 !text-white hover:bg-primary-600',
   ]
 })
 </script>

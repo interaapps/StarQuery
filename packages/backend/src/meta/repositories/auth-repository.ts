@@ -4,7 +4,7 @@ import type { AuthTokenRecord, OidcStateRecord } from '../types.ts'
 import type { MetaRepositoryContext } from './context.ts'
 import { normalizeNullableDateTimeForDriver, normalizeStoredDateTimeToIso, nowForDriver } from '../utils.ts'
 
-function mapAuthTokenRow(row: Record<string, unknown>): AuthTokenRecord {
+export function mapAuthTokenRow(row: Record<string, unknown>): AuthTokenRecord {
   return {
     id: String(row.id),
     userId: String(row.userId),

@@ -29,9 +29,8 @@ function uniqueTargets(targets: string[]) {
 }
 
 export function permissionPatternMatches(pattern: string, requiredPermission: string) {
-  if (pattern === '*') {
-    return true
-  }
+  // Only an unrestricted grant satisfies an explicit full-access target.
+  if (pattern === '*' || requiredPermission === '*') return pattern === '*'
 
   const parsedPattern = parsePermission(pattern)
   const parsedRequired = parsePermission(requiredPermission)

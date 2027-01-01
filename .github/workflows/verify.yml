@@ -1,0 +1,56 @@
+name: Verify StarQuery
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+          MYSQL_DATABASE: review
+          MYSQL_USER: review
+          MYSQL_PASSWORD: test-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: review
+          POSTGRES_USER: review
+          POSTGRES_PASSWORD: test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U review"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level high
+      - run: pnpm --dir packages/backend lint
+      - run: pnpm --dir packages/backend typecheck
+      - run: pnpm --dir packages/frontend exec eslint .
+      - run: pnpm test
+        env:
+          STARQUERY_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          STARQUERY_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+          STARQUERY_TEST_PASSWORD: test-only
+      - run: pnpm --dir packages/frontend build
+      - run: pnpm docs:build

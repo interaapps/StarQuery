@@ -67,7 +67,7 @@ const propertyRows = computed(() => {
         </div>
       </div>
 
-      <div class="min-h-0 flex-1 overflow-hidden">
+      <div class="object-properties min-h-0 flex-1 overflow-hidden">
         <section :style="{ height: `${previewHeight}px` }" class="flex min-h-0 flex-col overflow-hidden">
           <div class="border-b app-border px-4 py-2">
             <div class="text-xs uppercase tracking-[0.16em] opacity-60 mono">Preview</div>

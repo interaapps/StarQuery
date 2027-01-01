@@ -1,3 +1,4 @@
+import { requireSingleRow, tableEditKeys } from '../../adapters/database/sql/shared/table-edits.ts'
 import type {
   SQLSaveTableChangesInput,
   SQLTableDetails,
@@ -71,18 +72,6 @@ export abstract class ParameterizedSqlAdapter extends QueryOnlySqlAdapter {
     }
   }
 
-  protected async normalizePrimaryKeys(table: string, requestedKeys?: string[]) {
-    if (requestedKeys?.length) {
-      requestedKeys.forEach((key) => assertIdentifier(key))
-      return requestedKeys
-    }
-
-    const details = await this.getTableDetails(table)
-    return details.primaryKeys.length
-      ? details.primaryKeys
-      : details.columns.map((column) => column.name)
-  }
-
   protected getWritableColumns(details: SQLTableDetails) {
     return details.columns.map((column) => column.name)
   }
@@ -91,7 +80,7 @@ export abstract class ParameterizedSqlAdapter extends QueryOnlySqlAdapter {
   protected abstract commitTransaction(): Promise<void>
   protected abstract rollbackTransaction(): Promise<void>
   protected abstract getQualifiedTableName(table: string): string
-  protected abstract runStatement(sql: string, params?: unknown[]): Promise<void>
+  protected abstract runStatement(sql: string, params?: unknown[]): Promise<number>
 
   async saveTableChanges(input: SQLSaveTableChangesInput) {
     const insertedRows = input.insertedRows ?? []
@@ -99,9 +88,12 @@ export abstract class ParameterizedSqlAdapter extends QueryOnlySqlAdapter {
     const deletedRows = input.deletedRows ?? []
     const details = await this.getTableDetails(input.table)
     const writableColumns = this.getWritableColumns(details)
-    const keyColumns = await this.normalizePrimaryKeys(input.table, input.primaryKeys)
+    const keyColumns = tableEditKeys(details, input)
     const qualifiedTableName = this.getQualifiedTableName(input.table)
 
+    const write = async (sql: string, params?: unknown[]) => {
+      requireSingleRow(await this.runStatement(sql, params))
+    }
     await this.beginTransaction()
 
     try {
@@ -109,11 +101,11 @@ export abstract class ParameterizedSqlAdapter extends QueryOnlySqlAdapter {
         const keys = writableColumns.filter((column) => row[column] !== undefined)
 
         if (!keys.length) {
-          await this.runStatement(`INSERT INTO ${qualifiedTableName} DEFAULT VALUES`)
+          await write(`INSERT INTO ${qualifiedTableName} DEFAULT VALUES`)
           continue
         }
 
-        await this.runStatement(
+        await write(
           `INSERT INTO ${qualifiedTableName} (${keys.map((key) => this.quoteIdentifier(key)).join(', ')}) VALUES (${keys.map((_, index) => this.createPlaceholder(index + 1)).join(', ')})`,
           keys.map((key) => this.normalizeBindingValue(row[key])),
         )
@@ -134,7 +126,7 @@ export abstract class ParameterizedSqlAdapter extends QueryOnlySqlAdapter {
           ...where.params,
         ]
 
-        await this.runStatement(
+        await write(
           `UPDATE ${qualifiedTableName} SET ${changeKeys.map((key, index) => `${this.quoteIdentifier(key)} = ${this.createPlaceholder(index + 1)}`).join(', ')} WHERE ${where.sql}`,
           params,
         )
@@ -145,7 +137,7 @@ export abstract class ParameterizedSqlAdapter extends QueryOnlySqlAdapter {
           createPlaceholder: (index) => this.createPlaceholder(index),
           quoteIdentifier: (identifier) => this.quoteIdentifier(identifier),
         })
-        await this.runStatement(`DELETE FROM ${qualifiedTableName} WHERE ${where.sql}`, where.params)
+        await write(`DELETE FROM ${qualifiedTableName} WHERE ${where.sql}`, where.params)
       }
 
       await this.commitTransaction()

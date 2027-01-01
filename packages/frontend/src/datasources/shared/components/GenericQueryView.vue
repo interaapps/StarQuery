@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { preferences } from '@/services/preferences'
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import ResultTools from '@/components/analysis/ResultTools.vue'
 import { computed, ref, useSlots, watch } from 'vue'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
@@ -15,7 +18,9 @@ import type { SQLTableColumn, SQLTableRowDraft } from '@/types/sql'
 
 const props = withDefaults(
   defineProps<{
+    paging?: boolean
     sourceName: string
+    dialect?: string
     consoleLabel?: string
     runButtonLabel?: string
     runButtonDisabled?: boolean
@@ -55,12 +60,16 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
+  page: [id: string, page: number, size: number]
   run: []
 }>()
 
+const extendedDataTable = ref<InstanceType<typeof ExtendedDataTable>>()
 const slots = useSlots()
 const editorVisible = ref(props.editorInitiallyVisible)
-const logsVisible = ref(props.logsInitiallyVisible)
+defineExpose({ editorVisible })
+const { mobile } = useMobileLayout()
+const logsVisible = ref(props.logsInitiallyVisible && !mobile.value)
 const editorHeight = ref(props.editorInitialHeight)
 
 const emitRun = () => emit('run')
@@ -81,7 +90,7 @@ const buildRows = (rows: Record<string, unknown>[], prefix: string | number): SQ
 
 const selectedTableTab = ref(0)
 const selectedTablePage = ref(1)
-const selectedTablePageSize = ref(50)
+const selectedTablePageSize = ref(preferences.value.pageSize)
 const selectedResultTable = computed(
   () => props.resultTables[selectedTableTab.value] ?? props.resultTables[0] ?? null,
 )
@@ -93,15 +102,19 @@ const resultTabItems = computed(() =>
   })),
 )
 const selectedResultTableRows = computed(() => selectedResultTable.value?.rows ?? [])
+const count = computed(
+  () => selectedResultTable.value?.total ?? selectedResultTableRows.value.length,
+)
 const selectedResultTotalPages = computed(() =>
-  Math.max(1, Math.ceil(selectedResultTableRows.value.length / selectedTablePageSize.value)),
+  Math.max(1, Math.ceil(count.value / selectedTablePageSize.value)),
 )
 const selectedResultPageRows = computed(() => {
+  if (selectedResultTable.value?.pageId) return selectedResultTableRows.value
   const start = (selectedTablePage.value - 1) * selectedTablePageSize.value
   return selectedResultTableRows.value.slice(start, start + selectedTablePageSize.value)
 })
 const selectedResultPaginationSummary = computed(() => {
-  const totalRows = selectedResultTableRows.value.length
+  const totalRows = count.value
   return `${totalRows} row${totalRows === 1 ? '' : 's'}`
 })
 const canPreviousResultPage = computed(() => selectedTablePage.value > 1)
@@ -116,8 +129,16 @@ watch(
   },
 )
 
-watch(selectedResultTable, () => {
-  selectedTablePage.value = 1
+watch(
+  () => props.logs,
+  (entries) => {
+    if (entries.length && (entries.some((e) => e.level === 'error') || !props.resultTables.length))
+      logsVisible.value = true
+  },
+)
+watch(selectedResultTable, (result) => {
+  selectedTablePage.value = result?.page ?? 1
+  if (result?.pageSize) selectedTablePageSize.value = result.pageSize
 })
 
 watch(selectedResultTotalPages, (nextTotalPages) => {
@@ -127,20 +148,26 @@ watch(selectedResultTotalPages, (nextTotalPages) => {
 })
 
 function changeSelectedResultPage(value: number) {
+  if (selectedResultTable.value?.pageId)
+    return emit('page', selectedResultTable.value.pageId, value, selectedTablePageSize.value)
   selectedTablePage.value = Math.min(Math.max(1, value), selectedResultTotalPages.value)
 }
 
 function changeSelectedResultPageSize(value: number) {
+  if (selectedResultTable.value?.pageId)
+    return emit('page', selectedResultTable.value.pageId, 1, value)
   selectedTablePageSize.value = value
   selectedTablePage.value = 1
 }
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
-    <div class="border-b app-border flex items-center justify-between px-3 py-2">
+  <div class="query-view flex flex-col h-full">
+    <div
+      class="query-toolbar border-b app-border flex flex-wrap items-center justify-between px-3 py-2"
+    >
       <slot name="header-title">
-        <div class="flex items-center gap-3">
+        <div v-if="!mobile" class="flex items-center gap-3">
           <span class="text-xs uppercase tracking-[0.16em] opacity-55 mono">{{ sourceName }}</span>
           <span class="text-xs uppercase tracking-[0.16em] opacity-40 mono">{{
             consoleLabel
@@ -148,17 +175,20 @@ function changeSelectedResultPageSize(value: number) {
         </div>
       </slot>
 
-      <slot name="header-actions" :run="emitRun">
-        <Button
-          v-if="showRunButton"
-          :icon="`ti ti-player-play ${isRunning ? 'animate-pulse' : ''}`"
-          :label="runButtonLabel"
-          :loading="isRunning"
-          :disabled="runButtonDisabled"
-          size="small"
-          @click="emitRun"
-        />
-      </slot>
+      <div class="flex items-center flex-wrap gap-1">
+        <div class="query-tools contents"><slot name="before-run" /></div>
+        <slot name="header-actions" :run="emitRun">
+          <Button
+            v-if="showRunButton"
+            :icon="`ti ti-player-play ${isRunning ? 'animate-pulse' : ''}`"
+            :label="runButtonLabel"
+            :loading="isRunning"
+            :disabled="runButtonDisabled"
+            size="small"
+            @click="emitRun"
+          />
+        </slot>
+      </div>
     </div>
 
     <Message v-if="warningMessage" severity="warn" class="m-3 mb-0">
@@ -167,8 +197,9 @@ function changeSelectedResultPageSize(value: number) {
 
     <CollapsiblePanel
       v-model:expanded="editorVisible"
+      keep-mounted
       :title="editorTitle"
-      root-class="border-b app-border"
+      root-class="query-editor border-b app-border"
       body-class="overflow-hidden relative"
     >
       <template #title>
@@ -178,7 +209,7 @@ function changeSelectedResultPageSize(value: number) {
       </template>
 
       <template #meta>
-        <slot name="editor-meta" />
+        <slot v-if="!mobile" name="editor-meta" />
       </template>
 
       <template #actions>
@@ -186,12 +217,12 @@ function changeSelectedResultPageSize(value: number) {
       </template>
 
       <template #default>
-        <slot name="editor" :height="`${editorHeight}px`" />
+        <slot name="editor" :height="mobile ? 'clamp(7rem, 24dvh, 18rem)' : `${editorHeight}px`" />
       </template>
     </CollapsiblePanel>
 
     <ResizeKnob
-      v-if="editorVisible"
+      v-if="editorVisible && !mobile"
       v-model:height="editorHeight"
       direction="vertical"
       :min-height="180"
@@ -199,7 +230,7 @@ function changeSelectedResultPageSize(value: number) {
       class="border-b app-border"
     />
 
-    <div class="min-h-0 flex-1 overflow-hidden">
+    <div class="query-output min-h-0 flex-1 overflow-hidden">
       <div v-if="!hasOutput" class="h-full flex flex-col">
         <CollapsibleActivityPanel
           v-if="logs.length"
@@ -219,7 +250,10 @@ function changeSelectedResultPageSize(value: number) {
       </div>
 
       <div v-else class="h-full min-h-0 flex flex-col">
-        <div v-if="slots.output || resultTables.length" class="min-h-0 flex-1 overflow-hidden">
+        <div
+          v-if="slots.output || resultTables.length"
+          class="query-results min-h-0 flex-1 overflow-hidden"
+        >
           <div class="min-h-0 h-full flex flex-col">
             <div v-if="slots.output" class="px-3 py-3 pr-4">
               <slot name="output" :result-tables="resultTables" />
@@ -240,17 +274,48 @@ function changeSelectedResultPageSize(value: number) {
 
               <section
                 :key="selectedResultTable.id ?? selectedTableTab"
-                class="min-h-0 overflow-hidden flex flex-col"
+                class="min-h-0 flex-1 overflow-hidden flex flex-col"
               >
-                <div class="px-3 py-2 border-b app-border flex items-center justify-between">
+                <div
+                  class="result-toolbar px-3 py-1 border-b app-border flex flex-wrap items-center justify-between"
+                >
                   <span class="text-xs uppercase tracking-[0.16em] opacity-60 mono">
                     {{ selectedResultTable.title }}
                   </span>
                   <div class="flex items-center gap-2">
-                    <span v-if="selectedResultTable.kind" class="text-xs opacity-50 mono">
+                    <span
+                      v-if="!mobile && selectedResultTable.kind"
+                      class="text-xs opacity-50 mono"
+                    >
                       {{ selectedResultTable.kind }}
                     </span>
+                    <span
+                      v-if="!mobile && selectedResultTable.pageId"
+                      class="text-xs opacity-60"
+                      v-tooltip.bottom="
+                        'Charts start on this page and can load all pages. Comparisons use this page. Export includes all pages.'
+                      "
+                      >Page tools</span
+                    >
+                    <Button
+                      size="small"
+                      text
+                      severity="secondary"
+                      icon="ti ti-columns-3"
+                      aria-label="Manage columns"
+                      v-tooltip.bottom="'Manage columns'"
+                      @click="extendedDataTable?.manage()"
+                    />
+                    <ResultTools
+                      :total="selectedResultTable.total"
+                      :all-rows="selectedResultTable.exportRows"
+                      :name="sourceName + ' · ' + selectedResultTable.title"
+                      :rows="selectedResultTable.rows"
+                      :columns="selectedResultTable.columns"
+                    />
                     <DataExportButton
+                      :all-rows="selectedResultTable.exportRows"
+                      :label="selectedResultTable.pageId ? 'Export all' : 'Export'"
                       :file-base-name="selectedResultTable.exportFileBaseName"
                       :table-name="selectedResultTable.exportTableName"
                       :columns="selectedResultTable.columns"
@@ -259,9 +324,11 @@ function changeSelectedResultPageSize(value: number) {
                   </div>
                 </div>
 
-                <div class="min-h-0 overflow-hidden relative">
+                <div class="data-grid min-h-0 flex-1 overflow-hidden relative">
                   <ExtendedDataTable
-                    class="h-full pb-20"
+                    ref="extendedDataTable"
+                    :dialect="dialect"
+                    :class="mobile ? 'h-full' : 'h-full pb-20'"
                     :columns="toColumns(selectedResultTable.columns)"
                     :rows="
                       buildRows(selectedResultPageRows, selectedResultTable.id ?? selectedTableTab)
@@ -269,8 +336,14 @@ function changeSelectedResultPageSize(value: number) {
                     :can-edit="false"
                   />
 
-                  <div class="absolute bottom-6 left-[50%] translate-x-[-50%]">
+                  <div
+                    :class="
+                      mobile ? 'page-controls' : 'absolute bottom-6 left-[50%] translate-x-[-50%]'
+                    "
+                  >
                     <DataPaginationBar
+                      :disabled="paging"
+                      :page-size-options="[10, 25, 50, 100, 200, 500, 1000]"
                       :page="selectedTablePage"
                       :page-size="selectedTablePageSize"
                       :total-pages="selectedResultTotalPages"

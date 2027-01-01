@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { confirmProduction } from '@/services/production'
+
 import { computed, ref } from 'vue'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
@@ -8,7 +10,10 @@ import { buildConvexQueryResultTables, summarizeConvexValue } from '@/datasource
 import type { GenericQueryResultTable } from '@/datasources/shared/query-view'
 import { createBackendClient } from '@/services/backend-api'
 import { getErrorMessage } from '@/services/error-message'
-import { dataSourceReadPermissionTargets, dataSourceWritePermissionTargets } from '@/services/permissions'
+import {
+  dataSourceReadPermissionTargets,
+  dataSourceWritePermissionTargets,
+} from '@/services/permissions'
 import { useAuthStore } from '@/stores/auth-store.ts'
 import type { ConvexQueryResponse } from '@/types/convex'
 import type { ConvexFunctionType, ConvexQueryTabData } from '@/types/query-console'
@@ -108,6 +113,11 @@ async function runFunction() {
     return
   }
 
+  if (
+    isRunning.value ||
+    !(await confirmProduction(props.data, 'Run ' + functionType.value + ' ' + trimmedPath + '?'))
+  )
+    return
   isRunning.value = true
   const startedAt = performance.now()
 

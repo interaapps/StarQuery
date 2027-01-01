@@ -1,5 +1,3 @@
-import type { DataSourceRecord, ProjectRecord } from '@/types/workspace'
-
 export type AdminRoleRecord = {
   id: string
   slug: string
@@ -19,7 +17,7 @@ export type AdminUserRecord = {
   disabled: boolean
   permissions: string[]
   roleIds: string[]
-  roles?: AdminRoleRecord[]
+  roles: Pick<AdminRoleRecord, 'id' | 'name' | 'slug'>[]
   createdAt?: string
   updatedAt?: string
 }
@@ -36,12 +34,30 @@ export type AdminApiKeyRecord = {
   createdAt: string
 }
 
-export type AdminBootstrapPayload = {
-  users: AdminUserRecord[]
-  roles: AdminRoleRecord[]
-  projects: ProjectRecord[]
-  dataSources: DataSourceRecord[]
-  apiKeys: AdminApiKeyRecord[]
+export type AdminRecords = {
+  users: AdminUserRecord
+  roles: AdminRoleRecord & { members: number }
+  'api-keys': AdminApiKeyRecord & { email: string; disabled: boolean }
+}
+
+export type AdminSection = keyof AdminRecords | 'bootstrap'
+export type AdminSummary = {
+  users: number
+  roles: number
+  apiKeys: number
+  bootstrap: {
+    projects: number
+    dataSources: number
+    roles: number
+    users: number
+    apiKeys: number
+  } | null
+}
+
+export type AdminOptions = {
+  roles: Pick<AdminRoleRecord, 'id' | 'name' | 'slug'>[]
+  projects: { id: string; name: string }[]
+  dataSources: { id: string; projectId: string; name: string }[]
 }
 
 export type PermissionTemplate = {

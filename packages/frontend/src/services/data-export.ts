@@ -4,6 +4,7 @@ export type DataExportInput = {
   fileBaseName: string
   columns: string[]
   rows: Record<string, unknown>[]
+  dialect?: string
   tableName?: string
 }
 
@@ -62,11 +63,14 @@ function toXmlElementName(value: string, fallback: string) {
   return normalized || fallback
 }
 
-function escapeSqlIdentifier(identifier: string) {
+function escapeSqlIdentifier(identifier: string, dialect = '') {
+  if (['mysql', 'mariadb', 'clickhouse'].includes(dialect))
+    return '`' + identifier.split('`').join('``') + '`'
+  if (dialect === 'mssql') return '[' + identifier.split(']').join(']]') + ']'
   return `"${identifier.replace(/"/g, '""')}"`
 }
 
-function serializeSqlValue(value: unknown) {
+function serializeSqlValue(value: unknown, dialect = '') {
   if (value === null || value === undefined) {
     return 'NULL'
   }
@@ -76,16 +80,27 @@ function serializeSqlValue(value: unknown) {
   }
 
   if (typeof value === 'boolean') {
+    if (['mssql', 'oracle'].includes(dialect)) return value ? '1' : '0'
     return value ? 'TRUE' : 'FALSE'
   }
 
   const normalized = normalizeValue(value)
-  return `'${normalized.replace(/'/g, "''")}'`
+  if (['mysql', 'mariadb', 'clickhouse'].includes(dialect) && normalized.includes('\\')) {
+    const hex = Array.from(new TextEncoder().encode(normalized), (n) =>
+      n.toString(16).padStart(2, '0'),
+    ).join('')
+    return dialect === 'clickhouse'
+      ? "unhex('" + hex + "')"
+      : "CONVERT(X'" + hex + "' USING utf8mb4)"
+  }
+  return (dialect === 'mssql' ? 'N' : '') + `'${normalized.replace(/'/g, "''")}'`
 }
 
 function buildCsvContent(input: DataExportInput) {
   const header = input.columns.map((column) => escapeCsvValue(column)).join(',')
-  const rows = input.rows.map((row) => input.columns.map((column) => escapeCsvValue(row[column])).join(','))
+  const rows = input.rows.map((row) =>
+    input.columns.map((column) => escapeCsvValue(row[column])).join(','),
+  )
   return [header, ...rows].join('\n')
 }
 
@@ -94,12 +109,19 @@ function buildJsonContent(input: DataExportInput) {
 }
 
 function buildSqlContent(input: DataExportInput) {
-  const tableName = escapeSqlIdentifier(input.tableName || input.fileBaseName || 'exported_rows')
-  const columnList = input.columns.map((column) => escapeSqlIdentifier(column)).join(', ')
+  const tableName = escapeSqlIdentifier(
+    input.tableName || input.fileBaseName || 'exported_rows',
+    input.dialect,
+  )
+  const columnList = input.columns
+    .map((column) => escapeSqlIdentifier(column, input.dialect))
+    .join(', ')
 
   return input.rows
     .map((row) => {
-      const values = input.columns.map((column) => serializeSqlValue(row[column])).join(', ')
+      const values = input.columns
+        .map((column) => serializeSqlValue(row[column], input.dialect))
+        .join(', ')
       return `INSERT INTO ${tableName} (${columnList}) VALUES (${values});`
     })
     .join('\n')
@@ -182,4 +204,85 @@ export function triggerDataExport(format: DataExportFormat, input: DataExportInp
   link.click()
   link.remove()
   URL.revokeObjectURL(url)
+}
+
+export const copyFormats = ['JSON', 'SQL', 'Markdown', 'HTML', 'WHERE IN'] as const
+export function copyContent(format: (typeof copyFormats)[number], input: DataExportInput) {
+  const { columns, rows } = input
+  if (format === 'WHERE IN') {
+    if (columns.length !== 1 || !rows.length)
+      throw new Error('Select one column with at least one row.')
+    const field = escapeSqlIdentifier(columns[0], input.dialect)
+    const values = new Set(rows.map((row) => serializeSqlValue(row[columns[0]], input.dialect)))
+    const nullable = values.delete('NULL')
+    const clause = field + ' IN (' + [...values].join(', ') + ')'
+    return (
+      'WHERE ' +
+      (!nullable
+        ? clause
+        : values.size
+          ? '(' + clause + ' OR ' + field + ' IS NULL)'
+          : field + ' IS NULL')
+    )
+  }
+  if (format === 'Markdown') {
+    const line = (values: unknown[]) =>
+      '| ' +
+      values
+        .map((v) =>
+          normalizeValue(v)
+            .split('\\')
+            .join('\\\\')
+            .split('|')
+            .join('\\|')
+            .replace(/\r?\n/g, '<br>'),
+        )
+        .join(' | ') +
+      ' |'
+    return [
+      line(columns),
+      line(columns.map(() => '---')),
+      ...rows.map((row) => line(columns.map((c) => row[c]))),
+    ].join('\n')
+  }
+  return buildExportContent(format.toLowerCase() as DataExportFormat, input)
+}
+
+export function parseSpreadsheet(text: string, separator = '\t') {
+  if (text.length > 5_000_000) throw new Error('Paste up to 5 MB at a time.')
+  const rows: string[][] = []
+  let row: string[] = [],
+    value = '',
+    quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c !== '"') value += c
+      else if (text[i + 1] === '"') {
+        value += '"'
+        i++
+      } else quoted = false
+    } else if (c === '"' && !value) quoted = true
+    else if (c === separator || c === '\r' || c === '\n') {
+      if (row.length >= 500 || rows.length > 10000)
+        throw new Error('Paste up to 10,000 rows and 500 columns.')
+      row.push(value)
+      value = ''
+      if (c !== separator) {
+        if (c === '\r' && text[i + 1] === '\n') i++
+        rows.push(row)
+        row = []
+      }
+    } else value += c
+  }
+  if (quoted) throw new Error('Incomplete quoted cell.')
+  if (row.length || value || text.endsWith('"')) rows.push([...row, value])
+  if (
+    !rows.length ||
+    rows.length > 10001 ||
+    rows.some((r) => r.length !== rows[0].length) ||
+    rows[0].length > 500
+  )
+    throw new Error('Paste a rectangular selection of up to 10,000 rows and 500 columns.')
+  return rows
 }

@@ -5,6 +5,7 @@
   "description": "My Electron application description",
   "main": ".vite/build/main.js",
   "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "generate:icons": "node scripts/generate-macos-icon.mjs",
     "start": "electron-forge start",
     "package": "electron-forge package",
@@ -31,8 +32,8 @@
     "@electron/fuses": "^1.8.0",
     "@tailwindcss/vite": "^4.1.7",
     "@vitejs/plugin-vue": "^5.2.3",
-    "electron": "36.2.1",
-    "vite": "^5.0.12"
+    "electron": "45.8.3",
+    "vite": "^6.4.6"
   },
   "dependencies": {
     "@duckdb/node-api": "1.5.1-r.1",
@@ -40,9 +41,10 @@
     "bson": "^7.0.0",
     "cassandra-driver": "^4.8.0",
     "electron-squirrel-startup": "^1.0.1",
-    "minio": "^8.0.7",
-    "mongodb": "^7.1.1",
+    "minio": "8.0.7",
+    "mongodb": "^7.10.1",
     "oracledb": "^6.10.0",
-    "redis": "^5.11.0"
+    "redis": "^5.11.0",
+    "zod": "4"
   }
 }

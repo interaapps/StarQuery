@@ -1,48 +1,58 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useData } from 'vitepress'
 import InstallNavButton from './InstallNavButton.vue'
+import HomeScreenshotShowcase from './HomeScreenshotShowcase.vue'
+import Landscape from './Landscape.vue'
+import TourIcon from './TourIcon.vue'
+import '../landing.css'
 
-const { isDark } = useData()
-
-const screenshotSrc = computed(() => (isDark.value ? '/screenshot.png' : '/screenshot-light.png'))
-const logoOutlineSrc = computed(() =>
-  isDark.value ? '/logo-part-outline.svg' : '/logo-part-outline-dark.svg',
-)
+const sources = [
+  ['postgresql', 'PostgreSQL'], ['mysql', 'MySQL'], ['sqlite', 'SQLite'],
+  ['mongodb', 'MongoDB'], ['redis', 'Redis'], ['duckdb', 'DuckDB'],
+]
 </script>
+
 <template>
-  <div class="flex flex-col items-center py-20 lg:py-30">
-    <div class="flex flex-col gap-10 items-center relative z-10">
-      <h1 class="text-primary-500 font-extrabold !text-5xl lg:!text-7xl text-center">
-        Data management, <br> made tasteful.
-      </h1>
-
-      <InstallNavButton large />
-    </div>
-
-    <div class="relative w-full -mt-20 -mb-40">
-    <div class="flex flex-col items-center select-none pointer-events-none">
-      <div
-        class="relative animate-[spin_60s_linear_infinite] select-none opacity-20 w-full"
-      >
-        <img
-          :src="logoOutlineSrc"
-          class="h-full w-full relative"
-          style="animation: first-star 10s; transform: rotate(106deg)"
-        />
-        <img
-          :src="logoOutlineSrc"
-          class="h-full w-full absolute top-0"
-          style="animation: second-star 10s"
-        />
+  <div class="page-hero">
+    <div class="intro">
+      <h1>Your databases, <em>side by side.</em></h1>
+      <p>Write SQL, browse documents and build live dashboards in one open-source workspace for desktop and web.</p>
+      <div class="actions">
+        <InstallNavButton large />
+        <a href="/deploy/hosted"><TourIcon name="server" /> Self-host</a>
       </div>
     </div>
-
-      <div class="absolute h-full w-full flex items-center justify-center top-0">
-        <img class="w-full !max-w-100%" :src="screenshotSrc" alt="StarQuery app screenshot" />
-      </div>
-
-
+    <div class="horizon">
+      <div class="scene"><Landscape /></div>
+      <HomeScreenshotShowcase gallery="workspace" />
     </div>
+  </div>
+
+  <div class="below-fold">
+    <div class="sources">
+      <span v-for="[icon, name] in sources" :key="icon">
+        <svg aria-hidden="true"><use :href="'/brands.svg#' + icon" /></svg>
+        {{ name }}
+      </span>
+      <a href="/guide/datasources">All 16 datasources <TourIcon name="arrow" /></a>
+    </div>
+    <HomeScreenshotShowcase gallery="agent">
+      <h2 id="desktop-agent">The desktop <em>AI agent.</em></h2>
+      <p class="agent-intro">Ask about a query while you work. In Suggest mode, review SQL before it runs.</p>
+    </HomeScreenshotShowcase>
+
+    <section id="explore-starquery" class="paths">
+      <div>
+        <TourIcon name="laptop" />
+        <h2>Start on your desktop.</h2>
+        <p>Open a local SQLite or DuckDB file, or explore the sample store. Follow a customer to their orders and <a href="/guide/sql-editor">write your first query</a>.</p>
+        <a href="/guide/getting-started">Get started <TourIcon name="arrow" /></a>
+      </div>
+      <div>
+        <TourIcon name="server" />
+        <h2>Bring your team.</h2>
+        <p>Host StarQuery on your own server. Publish an <a href="/guide/interfaces">inventory dashboard</a> and choose who can trigger a stock check.</p>
+        <a href="/deploy/hosted">Explore self-hosting <TourIcon name="arrow" /></a>
+      </div>
+    </section>
   </div>
 </template>

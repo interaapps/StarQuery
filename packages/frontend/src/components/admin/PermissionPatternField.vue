@@ -1,98 +1,105 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import type { PermissionTemplate } from '@/types/admin'
 
-const props = withDefaults(
-  defineProps<{
-    modelValue: string[]
-    helpers?: PermissionTemplate[]
-    placeholder?: string
-    rows?: number
-  }>(),
-  {
-    helpers: () => [],
-    placeholder: 'project.view.project-id',
-    rows: 7,
-  },
-)
-
-const emit = defineEmits<{
-  'update:modelValue': [value: string[]]
+const props = defineProps<{
+  modelValue: string[]
+  helpers: PermissionTemplate[]
+  placeholder: string
 }>()
-
+const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 const text = ref('')
-
-function parsePermissions(value: string) {
-  return Array.from(
-    new Set(
+const advanced = ref(false)
+const labels = computed(() => new Map(props.helpers.map((item) => [item.value, item.label])))
+function parse(value: string) {
+  return [
+    ...new Set(
       value
         .split(/[\n,]+/)
         .map((entry) => entry.trim())
         .filter(Boolean),
     ),
-  )
+  ]
 }
-
-function syncFromModel(value: string[]) {
-  const nextText = value.join('\n')
-  if (text.value !== nextText) {
-    text.value = nextText
-  }
+function update(value: string) {
+  text.value = value
+  emit('update:modelValue', parse(value))
 }
-
-function emitValue(value: string) {
-  const nextPermissions = parsePermissions(value)
-  if (JSON.stringify(nextPermissions) !== JSON.stringify(props.modelValue)) {
-    emit('update:modelValue', nextPermissions)
-  }
-}
-
-function addHelperPermission(permission: string) {
-  const nextPermissions = Array.from(new Set([...props.modelValue, permission]))
-  syncFromModel(nextPermissions)
-  emit('update:modelValue', nextPermissions)
-}
-
 watch(
   () => props.modelValue,
   (value) => {
-    syncFromModel(value)
+    if (JSON.stringify(value) !== JSON.stringify(parse(text.value))) text.value = value.join('\n')
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 )
-
-watch(text, (value) => {
-  emitValue(value)
-})
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <Textarea size="small"
-      v-model="text"
-      auto-resize
+  <div class="flex flex-col gap-2 min-w-0">
+    <Select
+      size="small"
       fluid
-      :rows="rows"
-      :placeholder="placeholder"
-      class="mono text-sm"
-    />
-
-    <div v-if="helpers.length" class="flex flex-wrap gap-2">
+      filter
+      :model-value="null"
+      :options="helpers"
+      option-label="label"
+      option-value="value"
+      :filter-fields="['label', 'value']"
+      :virtual-scroller-options="{ itemSize: 56 }"
+      placeholder="Add a permission…"
+      filter-placeholder="Search workspaces, datasources or permissions"
+      aria-label="Add a permission"
+      :option-disabled="(item: PermissionTemplate) => modelValue.includes(item.value)"
+      @update:model-value="update([...modelValue, $event].join('\n'))"
+    >
+      <template #option="{ option }">
+        <div class="min-w-0 max-w-[min(70vw,30rem)] h-10">
+          <div class="truncate text-sm">{{ option.label }}</div>
+          <div class="mono text-xs truncate opacity-65" :title="option.value">
+            {{ option.value }}
+          </div>
+        </div>
+      </template>
+    </Select>
+    <div
+      v-if="!advanced && modelValue.length"
+      class="flex flex-wrap gap-1.5 max-h-36 overflow-auto"
+    >
       <button
-        v-for="helper of helpers"
-        :key="helper.label + helper.value"
+        v-for="permission of modelValue"
+        :key="permission"
         type="button"
-        class="rounded-md border app-border bg-neutral-500/5 px-2 py-1 text-left text-xs transition-colors hover:bg-neutral-500/10"
-        @click="addHelperPermission(helper.value)"
+        class="inline-flex items-center gap-2 rounded-md px-2 py-1 bg-neutral-500/10 text-xs hover:bg-red-500/10 cursor-pointer max-w-full"
+        :title="permission"
+        :aria-label="'Remove ' + (labels.get(permission) || permission)"
+        @click="update(modelValue.filter((p) => p !== permission).join('\n'))"
       >
-        <span class="font-medium">{{ helper.label }}</span>
-        <span class="mono opacity-70 ml-2">{{ helper.value }}</span>
+        <span class="truncate">{{ labels.get(permission) || permission }}</span>
+        <i class="ti ti-x" />
       </button>
     </div>
-
-    <p class="text-xs opacity-60">
-      One permission pattern per line. Use dot-separated names and <span class="mono">*</span> as a wildcard.
+    <button
+      class="text-xs self-start font-medium cursor-pointer hover:underline"
+      :aria-expanded="advanced"
+      @click="advanced = !advanced"
+    >
+      <i class="ti ti-code" /> {{ advanced ? 'Show permission names' : 'Edit raw patterns' }}
+    </button>
+    <Textarea
+      v-if="advanced"
+      size="small"
+      :model-value="text"
+      fluid
+      :rows="4"
+      :placeholder="placeholder"
+      aria-label="Permission patterns"
+      class="mono text-xs resize-y"
+      @update:model-value="update($event ?? '')"
+    />
+    <p v-if="advanced" class="text-xs opacity-70">
+      One pattern per line. An asterisk (*) matches any value.
     </p>
   </div>
 </template>

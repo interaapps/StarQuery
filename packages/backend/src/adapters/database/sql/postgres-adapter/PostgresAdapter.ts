@@ -1,4 +1,5 @@
-import { Client } from 'pg'
+import { requireSingleRow, tableEditKeys } from '../shared/table-edits.ts'
+import { Client, Query } from 'pg'
 import {
   DefaultSQLAdapter,
   type QueryResult,
@@ -15,6 +16,7 @@ import { createNodeTlsOptions } from '../../../../datasources/shared/transport.t
 
 export class PostgresAdapter extends DefaultSQLAdapter {
   private client!: Client
+  private sessionId?: string
 
   constructor(
     private options: {
@@ -23,6 +25,7 @@ export class PostgresAdapter extends DefaultSQLAdapter {
       user: string
       password: string
       database: string
+      cockroach?: boolean
       schema?: string
       tls?: TlsConfig
       transport?: ResolvedNetworkTransport
@@ -65,16 +68,6 @@ export class PostgresAdapter extends DefaultSQLAdapter {
     }
   }
 
-  private async normalizePrimaryKeys(table: string, requestedKeys?: string[]) {
-    if (requestedKeys?.length) {
-      requestedKeys.forEach((key) => assertIdentifier(key))
-      return requestedKeys
-    }
-
-    const details = await this.getTableDetails(table)
-    return details.primaryKeys.length ? details.primaryKeys : details.columns.map((column) => column.name)
-  }
-
   async connect() {
     const transport = this.options.transport
     this.client = new Client({
@@ -86,7 +79,17 @@ export class PostgresAdapter extends DefaultSQLAdapter {
       ssl: createNodeTlsOptions(this.options.tls, transport?.serverHost ?? this.options.host),
     })
 
+    // A JS Date would discard sub-millisecond precision from a timestamp key.
+    for (const oid of [1082, 1114, 1184]) this.client.setTypeParser(oid, (value: string) => value)
+
+    // An idle pinned connection may be closed by the database between requests.
+    this.client.on('error', () => {
+      void this.client.end().catch(() => undefined)
+    })
     await this.client.connect()
+    if (this.options.cockroach) {
+      this.sessionId = (await this.client.query('SHOW session_id')).rows[0]?.session_id
+    }
   }
 
   async close() {
@@ -184,7 +187,10 @@ export class PostgresAdapter extends DefaultSQLAdapter {
     const page = Math.max(input.page, 1)
     const pageSize = Math.max(input.pageSize, 1)
     const details = await this.getTableDetails(input.table)
-    const sortBy = input.sortBy && details.columns.find((column) => column.name === input.sortBy) ? input.sortBy : details.primaryKeys[0] ?? details.columns[0]?.name
+    const sortBy =
+      input.sortBy && details.columns.find((column) => column.name === input.sortBy)
+        ? input.sortBy
+        : (details.primaryKeys[0] ?? details.columns[0]?.name)
     const sortDirection = input.sortDirection === 'desc' ? 'desc' : 'asc'
     const whereClause = normalizeWhereClause(input.where)
     const fromSql = `FROM ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(input.table)}${whereClause ? ` WHERE ${whereClause}` : ''}`
@@ -213,6 +219,48 @@ export class PostgresAdapter extends DefaultSQLAdapter {
     }
   }
 
+  async cancelQuery() {
+    const pid = (this.client as Client & { processID: number }).processID
+    if (!this.options.cockroach && !Number.isSafeInteger(pid)) throw new Error('Missing backend PID')
+    const control = new PostgresAdapter(this.options)
+    try {
+      await control.connect()
+      if (this.options.cockroach) {
+        if (!this.sessionId) throw new Error('Missing CockroachDB session')
+        await control.client.query(
+          'CANCEL QUERY (WITH q AS (SHOW CLUSTER STATEMENTS) SELECT query_id FROM q WHERE session_id = $1)',
+          [this.sessionId],
+        )
+        return
+      }
+      const result = await control.client.query('SELECT pg_cancel_backend($1) AS cancelled', [pid])
+      if (!result.rows[0]?.cancelled) throw new Error('Server declined cancellation')
+    } finally {
+      await control.close().catch(() => undefined)
+    }
+  }
+  async streamRows(
+    sql: string,
+    params: unknown[],
+    consume: (row: Record<string, unknown>) => void,
+  ): Promise<QueryResult> {
+    // Listening for rows makes pg skip its default full-result buffer.
+    return new Promise((resolve, reject) => {
+      const query = new Query({ text: sql, values: params })
+      query.on('row', consume)
+      query.once('error', reject)
+      query.once('end', (result) => {
+        if (!result.fields) {
+          reject(new Error('Unexpected PostgreSQL result set'))
+          return
+        }
+        if (result.fields.length || result.command === 'SELECT')
+          resolve({ type: 'SELECT', columns: result.fields.map((field) => field.name), rows: [] })
+        else resolve({ type: 'RESULT', result: { affectedRows: result.rowCount, command: result.command } })
+      })
+      this.client.query(query)
+    })
+  }
   async execute(sqlText: string, params?: unknown[]): Promise<QueryResult> {
     const result = await this.client.query(sqlText, params)
 
@@ -292,9 +340,7 @@ export class PostgresAdapter extends DefaultSQLAdapter {
 
   async dropTable(name: string) {
     assertIdentifier(name)
-    await this.client.query(
-      `DROP TABLE ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(name)}`,
-    )
+    await this.client.query(`DROP TABLE ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(name)}`)
   }
 
   async saveTableChanges(input: SQLSaveTableChangesInput) {
@@ -303,8 +349,12 @@ export class PostgresAdapter extends DefaultSQLAdapter {
     const deletedRows = input.deletedRows ?? []
     const details = await this.getTableDetails(input.table)
     const writableColumns = details.columns.map((column) => column.name)
-    const keyColumns = await this.normalizePrimaryKeys(input.table, input.primaryKeys)
+    const keyColumns = tableEditKeys(details, input)
 
+    const write = async (sql: string, values: unknown[] = []) => {
+      const result = await this.client.query(sql, values)
+      requireSingleRow(result.rowCount)
+    }
     await this.client.query('BEGIN')
 
     try {
@@ -312,14 +362,14 @@ export class PostgresAdapter extends DefaultSQLAdapter {
         const keys = writableColumns.filter((column) => row[column] !== undefined)
 
         if (!keys.length) {
-          await this.client.query(
+          await write(
             `INSERT INTO ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(input.table)} DEFAULT VALUES`,
           )
           continue
         }
 
         const placeholders = keys.map((_, index) => `$${index + 1}`).join(', ')
-        await this.client.query(
+        await write(
           `INSERT INTO ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(input.table)} (${keys.map((key) => this.quoteIdentifier(key)).join(', ')}) VALUES (${placeholders})`,
           keys.map((key) => row[key]),
         )
@@ -329,12 +379,10 @@ export class PostgresAdapter extends DefaultSQLAdapter {
         const changeKeys = Object.keys(row.changes).filter((key) => row.changes[key] !== undefined)
         if (!changeKeys.length) continue
 
-        const setClause = changeKeys
-          .map((key, index) => `${this.quoteIdentifier(key)} = $${index + 1}`)
-          .join(', ')
+        const setClause = changeKeys.map((key, index) => `${this.quoteIdentifier(key)} = $${index + 1}`).join(', ')
         const where = this.buildWhereClause(row.original, keyColumns, changeKeys.length + 1)
 
-        await this.client.query(
+        await write(
           `UPDATE ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(input.table)} SET ${setClause} WHERE ${where.sql}`,
           [...changeKeys.map((key) => row.changes[key]), ...where.params],
         )
@@ -342,7 +390,7 @@ export class PostgresAdapter extends DefaultSQLAdapter {
 
       for (const row of deletedRows) {
         const where = this.buildWhereClause(row, keyColumns)
-        await this.client.query(
+        await write(
           `DELETE FROM ${this.quoteIdentifier(this.schema)}.${this.quoteIdentifier(input.table)} WHERE ${where.sql}`,
           where.params,
         )

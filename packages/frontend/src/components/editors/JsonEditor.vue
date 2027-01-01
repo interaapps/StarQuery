@@ -17,6 +17,7 @@ const props = defineProps<{
   height?: string
   minHeight?: string
   autofocus?: boolean
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -24,6 +25,8 @@ const emit = defineEmits<{
 }>()
 
 const extensions = computed(() => [
+  EditorState.readOnly.of(!!props.readOnly),
+  EditorView.editable.of(!props.readOnly),
   json(),
   ...commonEditorExtensions,
   autocompletion(),

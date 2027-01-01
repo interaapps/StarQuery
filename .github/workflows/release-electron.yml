@@ -14,7 +14,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+
   build-electron:
+    needs: verify
     name: Build ${{ matrix.label }}
     runs-on: ${{ matrix.runs_on }}
     env:
@@ -36,10 +42,10 @@ jobs:
       matrix:
         include:
           - label: macOS Apple Silicon
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: electron-macos-arm64
           - label: macOS Intel
-            runs_on: macos-13
+            runs_on: macos-15-intel
             artifact_name: electron-macos-x64
           - label: Windows
             runs_on: windows-latest
@@ -54,8 +60,6 @@ jobs:
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10.2.1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

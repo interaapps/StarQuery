@@ -41,6 +41,14 @@ export type SQLTableTabData = {
   sortClause?: string
 }
 
+export type SavedSql = {
+  id: string
+  name: string
+  kind: 'script' | 'view'
+  revision: string
+  query: string
+}
+
 export type SQLQueryTabData = {
   serverId: string
   serverUrl: string
@@ -49,6 +57,8 @@ export type SQLQueryTabData = {
   sourceName: string
   sourceType?: DataSourceType
   initialQuery?: string
+  savedSql?: SavedSql
+  draftKind?: SavedSql['kind']
 }
 
 export type SQLExecutionResult =
@@ -56,6 +66,10 @@ export type SQLExecutionResult =
       type: 'SELECT'
       columns: string[]
       rows: Record<string, unknown>[]
+      pageId?: string
+      pageSize?: number
+      page?: number
+      total?: number
     }
   | {
       type: 'RESULT'

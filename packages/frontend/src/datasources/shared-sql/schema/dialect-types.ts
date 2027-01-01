@@ -26,7 +26,7 @@ export type RegisteredSqlTableSchemaDialect = {
   buildTriggerSql(tableName: string, row: Record<string, unknown>): string
   parseCheckExpression(row: Record<string, unknown>): string
   getVirtualColumnStorage(row: Record<string, unknown>): TableVirtualColumnDraft['storage']
-  buildColumnDefinition(column: TableColumnDraft | SQLEditTableColumnDraft): string
+  buildColumnDefinition(column: TableColumnDraft | SQLEditTableColumnDraft, inlineKeyName?: string): string
   buildVirtualColumnDefinition(column: TableVirtualColumnDraft): string
   buildKeyDefinition(key: TableKeyDraft): string
   buildForeignKeyDefinition(foreignKey: TableForeignKeyDraft): string

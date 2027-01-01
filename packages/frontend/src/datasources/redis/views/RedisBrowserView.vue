@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import RedisKeys from './RedisKeys.vue'
+import { resourceTableKey } from '@/components/table/use-column-relations'
+import { computed, provide, ref, watch, onBeforeUnmount } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import GenericTableView from '@/datasources/shared/components/GenericTableView.vue'
@@ -50,11 +52,18 @@ const selectedItem = computed<DataSourceResourceItem | null>(() => {
 const detailEntries = computed(() =>
   Object.entries(listing.value?.details?.metadata ?? {}).map(([label, value]) => ({
     label,
-    value: String(value),
+    value:
+      label === 'ttlSeconds' && typeof value === 'number'
+        ? remaining(value * 1000, elapsed.value)
+        : String(value),
   })),
 )
 const previewTitle = computed(
   () => listing.value?.preview?.title ?? listing.value?.details?.name ?? 'Redis Preview',
+)
+provide(
+  resourceTableKey,
+  computed(() => ({ ...props.data, tableName: isPreviewMode.value ? 'preview' : 'keys' })),
 )
 const statusMessage = computed(() => {
   if (isPreviewMode.value) {
@@ -93,7 +102,21 @@ function pushLog(entry: Omit<SQLActivityEntry, 'id'>) {
   ].slice(0, 20)
 }
 
+function remaining(ttl: unknown, elapsed: number) {
+  if (typeof ttl !== 'number') return '—'
+  if (ttl === -1 || ttl === -1000) return 'Persistent'
+  const seconds = Math.ceil((ttl - elapsed) / 1000)
+  return seconds <= 0 ? 'Expired' : seconds.toLocaleString() + ' s'
+}
+const elapsed = ref(0)
+let timer: number | undefined
+let requestId = 0
+onBeforeUnmount(() => {
+  requestId++
+  window.clearInterval(timer)
+})
 function syncTableState() {
+  window.clearInterval(timer)
   focusedRowIndex.value = null
 
   if (!listing.value) {
@@ -108,9 +131,19 @@ function syncTableState() {
 
   columns.value = tableData.columns
   rows.value = tableData.rows
+  const started = Date.now()
+  const update = () => {
+    elapsed.value = Date.now() - started
+    if (!isPreviewMode.value)
+      rows.value.forEach((row, i) => {
+        row.values.ttl = remaining(listing.value?.items[i]?.metadata?.ttlMs, elapsed.value)
+      })
+  }
+  update()
+  timer = window.setInterval(update, 1000)
 }
 
-async function loadRedisData(options?: { path?: string; search?: string }) {
+async function loadRedisData(options?: { path?: string; search?: string; cursor?: string }) {
   if (!canBrowse.value) {
     listing.value = null
     columns.value = []
@@ -123,6 +156,7 @@ async function loadRedisData(options?: { path?: string; search?: string }) {
     return
   }
 
+  const id = ++requestId
   const nextPath = options?.path ?? currentPath.value
   const nextSearch = nextPath ? '' : (options?.search ?? appliedSearch.value).trim()
   isLoading.value = true
@@ -132,10 +166,22 @@ async function loadRedisData(options?: { path?: string; search?: string }) {
       client,
       projectId: props.data.projectId,
       sourceId: props.data.sourceId,
+      cursor: options?.cursor,
       ...(nextPath ? { path: nextPath } : {}),
       ...(nextSearch ? { search: nextSearch } : {}),
     })
 
+    if (id !== requestId) return
+    if (options?.cursor && listing.value) {
+      const combined = new Map(listing.value.items.map((item) => [item.path, item]))
+      for (const item of combined.values()) {
+        const ttl = item.metadata?.ttlMs
+        if (item.metadata && typeof ttl === 'number' && ttl >= 0)
+          item.metadata.ttlMs = Math.max(0, ttl - elapsed.value)
+      }
+      for (const item of nextListing.items) combined.set(item.path, item)
+      nextListing.items = [...combined.values()]
+    }
     listing.value = nextListing
     currentPath.value = nextListing.path
 
@@ -159,7 +205,7 @@ async function loadRedisData(options?: { path?: string; search?: string }) {
       message: getErrorMessage(error, 'The Redis data could not be loaded'),
     })
   } finally {
-    isLoading.value = false
+    if (id === requestId) isLoading.value = false
   }
 }
 
@@ -241,6 +287,21 @@ watch(
     @refresh="refreshCurrentView"
   >
     <template #toolbar-actions-prefix>
+      <Button
+        v-if="!isPreviewMode && listing?.page?.nextCursor"
+        label="Load more"
+        size="small"
+        text
+        severity="secondary"
+        :disabled="isLoading"
+        @click="loadRedisData({ cursor: listing.page.nextCursor })"
+      />
+      <RedisKeys
+        v-if="listing && !isPreviewMode"
+        :items="listing.items"
+        :more="listing.page?.hasMore"
+        @open="loadRedisData({ path: $event })"
+      />
       <Button
         v-if="isPreviewMode"
         label="Back"

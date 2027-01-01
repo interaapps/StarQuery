@@ -1,15 +1,15 @@
-import type { Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import bodyParser from 'body-parser'
-import cors from 'cors'
 import express from 'express'
-import { attachAuth } from './auth/middleware.ts'
-import { createCorsOptions } from './auth/cors.ts'
+import { attachAuth, requireAuthenticated } from './auth/middleware.ts'
+import { createCorsMiddleware } from './auth/cors.ts'
 import type { AppContext } from './app-context.ts'
 import { loadBootstrapConfig } from './bootstrap/load-bootstrap-config.ts'
-import { loadAppConfig, type AppConfig } from './config/app-config.ts'
+import { resolveConfig, requestLimitBytes, type StartBackendServerOptions } from './config/app-config.ts'
 import { SshTunnelManager } from './datasources/shared/ssh-tunnel-manager.ts'
 import { MetaStore } from './meta/store.ts'
+import { handleApiError } from './routes/api-errors.ts'
 import { registerAdminRoutes } from './routes/admin-routes.ts'
 import { registerAuthRoutes } from './routes/auth-routes.ts'
 import { registerProjectRoutes } from './routes/projects-routes.ts'
@@ -17,81 +17,66 @@ import { registerServerRoutes } from './routes/server-routes.ts'
 import { registerSourceRoutes } from './routes/source-routes.ts'
 import { registerStaticFrontend } from './static-frontend.ts'
 
-export type StartBackendServerOptions = Partial<Omit<AppConfig, 'metaStore' | 'auth'>> & {
-  auth?: Partial<Omit<AppConfig['auth'], 'seedAdmin' | 'openId'>> & {
-    seedAdmin?: AppConfig['auth']['seedAdmin']
-    openId?: AppConfig['auth']['openId']
-  }
-  metaStore?: Partial<Omit<AppConfig['metaStore'], 'mysql'>> & {
-    mysql?: Partial<AppConfig['metaStore']['mysql']>
-  }
-}
+export type { StartBackendServerOptions } from './config/app-config.ts'
 
-function resolveConfig(overrides: StartBackendServerOptions = {}): AppConfig {
-  const config = loadAppConfig()
-  const mode = overrides.mode ?? config.mode
-
-  return {
-    ...config,
-    ...overrides,
-    mode,
-    auth: {
-      ...config.auth,
-      ...overrides.auth,
-      enabled: overrides.auth?.enabled ?? mode !== 'local',
-      seedAdmin: overrides.auth?.seedAdmin ?? config.auth.seedAdmin,
-      openId: overrides.auth?.openId ?? config.auth.openId,
-    },
-    metaStore: {
-      ...config.metaStore,
-      ...overrides.metaStore,
-      mysql: {
-        ...config.metaStore.mysql,
-        ...overrides.metaStore?.mysql,
-      },
-    },
-  }
-}
-
-export async function startBackendServer(overrides: StartBackendServerOptions = {}) {
-  const config = resolveConfig(overrides)
-  const metaStore = new MetaStore(config)
-  await metaStore.initialize()
-
-  const bootstrapConfig = loadBootstrapConfig(config)
-  if (bootstrapConfig) {
-    await metaStore.applyBootstrapConfig(bootstrapConfig)
-  }
-
-  const sshTunnelManager = new SshTunnelManager()
-  const context: AppContext = {
-    config,
-    metaStore,
-    sshTunnelManager,
-  }
-
+function createApp(context: AppContext, desktopToken?: string) {
+  const { config } = context
+  const bodyLimit = requestLimitBytes(config.requestBodyLimit)
   const app = express()
-  app.use(bodyParser.json({ limit: config.requestBodyLimit }))
-  app.use(cors(createCorsOptions(config)))
-  app.use(attachAuth(context))
+  app.disable('x-powered-by')
+  app.use(createCorsMiddleware(config))
+  if (desktopToken) {
+    app.use((req, res, next) => {
+      if (req.get('X-StarQuery-Desktop') !== desktopToken) {
+        res.sendStatus(403)
+        return
+      }
+      next()
+    })
+  }
+  app.use('/api', attachAuth(context))
 
   registerServerRoutes(app, context)
+  app.use('/api/auth', bodyParser.json({ limit: Math.min(16 * 1024, bodyLimit) }))
   registerAuthRoutes(app, context)
+
+  // Authenticate before buffering large JSON bodies or opening datasource connections.
+  app.use('/api', (req, res, next) => {
+    if (requireAuthenticated(req, res)) next()
+  })
+  app.use('/api', bodyParser.json({ limit: bodyLimit }))
   registerAdminRoutes(app, context)
   registerProjectRoutes(app, context)
   registerSourceRoutes(app, context)
+  app.use('/api', handleApiError)
   registerStaticFrontend(app, config)
 
-  const server = await new Promise<Server>((resolve, reject) => {
-    const httpServer = app.listen(config.port, config.host, () => resolve(httpServer))
-    httpServer.once('error', reject)
-  })
+  return app
+}
+
+export async function startBackendServer(
+  overrides: StartBackendServerOptions & { desktopToken?: string } = {},
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const { desktopToken, ...options } = overrides
+  const config = resolveConfig(options, env)
+  const metaStore = new MetaStore(config)
+  const sshTunnelManager = new SshTunnelManager()
+  const app = createApp({ config, metaStore, sshTunnelManager }, desktopToken)
+  const server = createServer(app)
+
+  try {
+    await metaStore.initialize(loadBootstrapConfig(config, env))
+
+    server.listen(config.port, config.host)
+    await once(server, 'listening')
+  } catch (error) {
+    await metaStore.close()
+    throw error
+  }
 
   const address = server.address()
-  const port =
-    typeof address === 'object' && address && 'port' in address
-      ? (address as AddressInfo).port
-      : config.port
+  const port = address && typeof address === 'object' ? address.port : config.port
   const host = config.host === '0.0.0.0' ? '127.0.0.1' : config.host
   let closed = false
 
@@ -105,22 +90,18 @@ export async function startBackendServer(overrides: StartBackendServerOptions = 
       ...config,
       port,
     },
-    url: `http://${host}:${port}`,
+    url: `http://${host === '::1' ? '[::1]' : host}:${port}`,
     close: async () => {
       if (closed) return
       closed = true
-      await sshTunnelManager.closeAll()
-      await metaStore.close()
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => {
-          if (error) {
-            reject(error)
-            return
-          }
-
-          resolve()
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => error ? reject(error) : resolve())
         })
-      })
+      } finally {
+        await app.locals.sqlSessions?.close()
+        await Promise.all([sshTunnelManager.closeAll(), metaStore.close()])
+      }
     },
   }
 }

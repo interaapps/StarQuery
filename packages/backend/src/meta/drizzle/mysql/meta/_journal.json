@@ -8,6 +8,27 @@
       "when": 1774362054727,
       "tag": "0000_skinny_klaw",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1798742668531,
+      "tag": "0001_saved_sql",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1798823580356,
+      "tag": "0002_interfaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1798832370839,
+      "tag": "0003_workflows",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,5 @@
+import { cloneTableSchema } from '@/types/table-schema'
+import { updateReferences } from '@/datasources/shared-sql/schema/designer'
 import { buildAlterTableStatements } from '@/datasources/shared-sql/schema/alter'
 import { getTableSchemaSupport, quoteSqlIdentifier } from '@/datasources/shared-sql/dialect'
 import { getSqlTableSchemaDialect } from '@/datasources/shared-sql/schema/dialect'
@@ -92,10 +94,15 @@ export function buildCreateTableStatements(sourceType: DataSourceType, schema: T
     throw new Error('Table name is required')
   }
 
+  // SQLite requires AUTOINCREMENT on the column's own primary key.
+  const inlineKey = dialect.type === 'sqlite'
+    ? schema.keys.find((key) => key.type === 'primary' &&
+        schema.columns.some((column) => column.autoIncrement && column.primaryKey && column.name === key.columns))
+    : undefined
   const definitions = [
-    ...schema.columns.map((column) => dialect.buildColumnDefinition(column)),
+    ...schema.columns.map((column) => dialect.buildColumnDefinition(column, inlineKey?.name)),
     ...schema.virtualColumns.map((column) => dialect.buildVirtualColumnDefinition(column)),
-    ...schema.keys.map((key) => dialect.buildKeyDefinition(key)),
+    ...schema.keys.filter((key) => key !== inlineKey).map((key) => dialect.buildKeyDefinition(key)),
     ...schema.foreignKeys.map((foreignKey) => dialect.buildForeignKeyDefinition(foreignKey)),
     ...schema.checks.map((check) => dialect.buildCheckDefinition(check)),
   ]
@@ -129,6 +136,14 @@ export function buildEditTableStatements(input: {
   const statements: string[] = []
   const tableName = normalizeName(input.tableName)
 
+  // RENAME COLUMN already updates constraints and indexes in the database.
+  const renames = new Map<string, string>()
+  for (const column of input.next.columns) {
+    if (column.originalName && column.originalName !== column.name) renames.set(column.originalName, column.name)
+  }
+  const previous = renames.size ? cloneTableSchema(input.original) : input.original
+  if (renames.size) updateReferences(previous, renames)
+
   const virtualColumnDiff = diffNamedItems({
     previous: input.original.virtualColumns,
     next: input.next.virtualColumns,
@@ -143,7 +158,7 @@ export function buildEditTableStatements(input: {
   })
 
   const keyDiff = diffNamedItems({
-    previous: input.original.keys,
+    previous: previous.keys,
     next: input.next.keys,
     compare: (value) =>
       compareSignature({
@@ -153,7 +168,7 @@ export function buildEditTableStatements(input: {
       }),
   })
   const foreignKeyDiff = diffNamedItems({
-    previous: input.original.foreignKeys,
+    previous: previous.foreignKeys,
     next: input.next.foreignKeys,
     compare: (value) =>
       compareSignature({
@@ -175,7 +190,7 @@ export function buildEditTableStatements(input: {
       }),
   })
   const indexDiff = diffNamedItems({
-    previous: input.original.indexes,
+    previous: previous.indexes,
     next: input.next.indexes,
     compare: (value) =>
       compareSignature({
@@ -215,7 +230,8 @@ export function buildEditTableStatements(input: {
 
   if (supportsSection(input.sourceType, 'keys')) {
     for (const item of [...keyDiff.removed, ...keyDiff.changed]) {
-      statements.push(dialect.buildDropKeyStatement(tableName, item))
+      const original = previous.keys.find((key) => key.id === item.id)
+      statements.push(dialect.buildDropKeyStatement(tableName, original ?? item))
     }
   }
 

@@ -5,16 +5,16 @@ import { tags as t } from '@lezer/highlight'
 
 // Using https://github.com/one-dark/vscode-one-dark-theme/ as reference for the colors
 
-const chalky = '#e5c07b',
-  coral = '#bd5c64',
-  cyan = '#4399a3',
+const chalky = 'var(--code-number)',
+  coral = 'var(--code-name)',
+  cyan = 'var(--code-operator)',
   invalid = '#ff7b72',
   ivory = '#abb2bf',
   stone = '#7d8799', // Brightened compared to original to increase contrast
   malibu = '#4f93ca',
-  sage = '#61a134',
+  sage = 'var(--code-string)',
   whiskey = '#d19a66',
-  violet = '#c678dd',
+  violet = 'var(--code-keyword)',
   darkBackground = 'rgba(15, 23, 42, 0.92)',
   highlightBackground = 'rgba(99, 102, 241, 0.18)',
   background = 'transparent',

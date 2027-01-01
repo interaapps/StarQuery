@@ -1,120 +1,152 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref } from 'vue'
 import Button from 'primevue/button'
-import Tag from 'primevue/tag'
-import type { AdminRoleRecord, AdminUserRecord } from '@/types/admin'
+import Menu from 'primevue/menu'
+import { useAuthStore } from '@/stores/auth-store'
+import type { AdminUserRecord } from '@/types/admin'
+import AdminList from './AdminList.vue'
 
 const props = defineProps<{
-  users: AdminUserRecord[]
-  roles: AdminRoleRecord[]
+  revision: number
   canManageUsers: boolean
   canManageApiKeys: boolean
 }>()
-
-defineEmits<{
-  create: []
+const emit = defineEmits<{
   edit: [user: AdminUserRecord]
   remove: [user: AdminUserRecord]
   createApiKey: [user: AdminUserRecord]
 }>()
-
-const roleNameMap = computed(() => new Map(props.roles.map((role) => [role.id, role.name])))
-
-function previewPermissions(permissions: string[]) {
-  return permissions.slice(0, 4)
+const auth = useAuthStore()
+const expanded = ref('')
+const menu = ref()
+const actions = ref<{ label: string; icon: string; command: () => void }[]>([])
+function showActions(event: MouseEvent, user: AdminUserRecord) {
+  actions.value = [
+    ...(props.canManageUsers
+      ? [{ label: 'Edit user', icon: 'ti ti-edit', command: () => emit('edit', user) }]
+      : []),
+    ...(props.canManageApiKeys && !user.disabled
+      ? [{ label: 'Create API key', icon: 'ti ti-key', command: () => emit('createApiKey', user) }]
+      : []),
+    ...(props.canManageUsers
+      ? [{ label: 'Delete user', icon: 'ti ti-trash', command: () => emit('remove', user) }]
+      : []),
+  ]
+  menu.value.toggle(event)
+}
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((s) => s[0])
+    .join('')
+    .toUpperCase()
 }
 </script>
 
 <template>
-  <section class="mb-8">
-    <div class="flex items-center justify-between gap-3 mb-3">
-      <div>
-        <h2 class="text-lg font-semibold">Users</h2>
-        <p class="text-sm opacity-70">
-          Manage local users, direct permissions, and role assignments.
-        </p>
-      </div>
-
-      <Button
-        v-if="canManageUsers"
-        size="small"
-        icon="ti ti-user-plus"
-        label="Add user"
-        @click="$emit('create')"
-      />
-    </div>
-
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-      <div
-        v-for="user of users"
-        :key="user.id"
-        class="rounded-2xl border app-border px-4 py-4 flex flex-col gap-3"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="font-semibold">{{ user.name }}</h3>
-            <div class="text-sm opacity-70">{{ user.email }}</div>
-          </div>
-
-          <Tag
-            :value="
-              user.disabled ? 'Disabled' : user.authProvider === 'openid' ? 'OpenID' : 'Local'
-            "
-            :severity="user.disabled ? 'danger' : 'secondary'"
-          />
-        </div>
-
-        <div class="flex flex-wrap gap-2">
-          <Tag
-            v-for="roleId of user.roleIds"
-            :key="roleId"
-            :value="roleNameMap.get(roleId) || roleId"
-            severity="info"
-          />
-        </div>
-
-        <div class="flex flex-wrap gap-2">
-          <Tag
-            v-for="permission of previewPermissions(user.permissions)"
-            :key="permission"
-            :value="permission"
-            severity="secondary"
-          />
-          <Tag
-            v-if="user.permissions.length > 4"
-            :value="`+${user.permissions.length - 4} more`"
-            severity="contrast"
-          />
-        </div>
-
-        <div class="flex items-center gap-2 pt-1">
-          <Button
-            v-if="canManageUsers"
-            icon="ti ti-edit"
-            label="Edit"
-            size="small"
-            severity="secondary"
-            @click="$emit('edit', user)"
-          />
-          <Button
-            v-if="canManageApiKeys"
-            icon="ti ti-key"
-            label="API key"
-            size="small"
-            severity="secondary"
-            @click="$emit('createApiKey', user)"
-          />
-          <Button
-            v-if="canManageUsers"
-            icon="ti ti-trash"
-            label="Delete"
-            size="small"
-            severity="danger"
-            text
-            @click="$emit('remove', user)"
-          />
-        </div>
-      </div>
-    </div>
-  </section>
+  <AdminList
+    v-slot="{ records }"
+    section="users"
+    :revision="revision"
+    search="Search by name or email"
+    :filters="{
+      '': 'All users',
+      active: 'Active',
+      disabled: 'Disabled',
+      local: 'Local',
+      openid: 'OpenID',
+    }"
+    empty="No users yet"
+    icon="ti ti-users"
+  >
+    <table class="admin-table user-row">
+      <thead>
+        <tr>
+          <th class="w-[36%]">User</th>
+          <th>Roles</th>
+          <th class="w-[16%]">Sign-in</th>
+          <th class="w-[16%]">Status</th>
+          <th class="w-16"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody v-for="user in records" :key="user.id">
+        <tr>
+          <td>
+            <button
+              type="button"
+              class="identity"
+              :aria-expanded="expanded === user.id"
+              @click="expanded = expanded === user.id ? '' : user.id"
+            >
+              <span class="avatar" :class="'tint-' + (user.name.charCodeAt(0) % 4)">{{
+                initials(user.name)
+              }}</span>
+              <span class="min-w-0"
+                ><span class="title-line" :title="user.name"
+                  >{{ user.name
+                  }}<span v-if="auth.currentUser?.id === user.id" class="text-xs muted ml-1"
+                    >(you)</span
+                  ></span
+                >
+                <span class="sub-line" :title="user.email">{{ user.email }}</span>
+              </span>
+              <i
+                class="ti shrink-0 muted"
+                :class="expanded === user.id ? 'ti-chevron-up' : 'ti-chevron-down'"
+              />
+            </button>
+          </td>
+          <td data-label="Roles">
+            <div class="flex items-center gap-1 min-w-0">
+              <span v-if="user.roles.length" class="chip min-w-0"
+                ><i class="ti ti-shield" /><span class="truncate">{{
+                  user.roles[0]?.name
+                }}</span></span
+              >
+              <span v-else class="muted">{{
+                user.permissions.length ? 'Direct access' : 'No roles'
+              }}</span>
+              <button v-if="user.roles.length > 1" class="chip" @click="expanded = user.id">
+                +{{ user.roles.length - 1 }}
+              </button>
+            </div>
+          </td>
+          <td data-label="Sign-in">
+            <span class="muted">{{ user.authProvider === 'openid' ? 'OpenID' : 'Local' }}</span>
+          </td>
+          <td data-label="Status">
+            <span class="status" :class="{ inactive: user.disabled }">{{
+              user.disabled ? 'Disabled' : 'Active'
+            }}</span>
+          </td>
+          <td class="actions">
+            <Button
+              v-if="canManageUsers || (canManageApiKeys && !user.disabled)"
+              size="small"
+              text
+              severity="secondary"
+              icon="ti ti-dots"
+              :aria-label="'Actions for ' + user.email"
+              aria-haspopup="menu"
+              @click="showActions($event, user)"
+            />
+          </td>
+        </tr>
+        <tr v-if="expanded === user.id" class="details">
+          <td colspan="5">
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+              <strong>Roles</strong>
+              <span v-for="role in user.roles" :key="role.id" class="chip">{{ role.name }}</span>
+              <span v-if="!user.roles.length" class="muted">None</span>
+            </div>
+            <strong>Direct permissions</strong>
+            <span v-if="!user.permissions.length" class="muted ml-2">None</span>
+            <code v-for="pattern in user.permissions" :key="pattern">{{ pattern }}</code>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </AdminList>
+  <Menu ref="menu" :model="actions" popup />
 </template>

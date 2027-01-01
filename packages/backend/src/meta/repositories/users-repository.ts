@@ -1,10 +1,10 @@
 import crypto from 'node:crypto'
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { RoleRecord, UserRecord, UserWithRolesRecord } from '../types.ts'
 import type { MetaRepositoryContext } from './context.ts'
 import { nowForDriver, parseJsonArray, toSlug } from '../utils.ts'
 
-function mapUserRow(row: Record<string, unknown>): UserRecord {
+export function mapUserRow(row: Record<string, unknown>): UserRecord {
   return {
     id: String(row.id),
     email: String(row.email),
@@ -20,7 +20,7 @@ function mapUserRow(row: Record<string, unknown>): UserRecord {
   }
 }
 
-function mapRoleRow(row: Record<string, unknown>): RoleRecord {
+export function mapRoleRow(row: Record<string, unknown>): RoleRecord {
   return {
     id: String(row.id),
     slug: String(row.slug),
@@ -75,6 +75,29 @@ export async function getUserByExternalSubject(
   return rows[0] ? mapUserRow(rows[0]) : null
 }
 
+export async function linkOpenIdUser(
+  context: MetaRepositoryContext,
+  userId: string,
+  email: string,
+  subject: string,
+  name: string,
+) {
+  // A concurrent login or admin change must not replace a binding we just checked.
+  const { users } = context.schema
+  await context.db.update(users)
+    .set({ authProvider: 'openid', externalSubject: subject, name, updatedAt: nowForDriver(context.driver) })
+    .where(and(
+      eq(users.id, userId),
+      eq(users.email, email),
+      eq(users.authProvider, 'local'),
+      eq(users.disabled, false),
+      isNull(users.externalSubject),
+    ))
+
+  const user = await getUserById(context, userId)
+  return user && !user.disabled && user.authProvider === 'openid' && user.externalSubject === subject ? user : null
+}
+
 export async function createUser(
   context: MetaRepositoryContext,
   input: {
@@ -127,40 +150,25 @@ export async function updateUser(
     Pick<UserRecord, 'email' | 'name' | 'authProvider' | 'externalSubject' | 'passwordHash' | 'passwordSalt' | 'permissions' | 'disabled'>
   >,
 ) {
-  const current = await getUserById(context, userId)
-  if (!current) {
-    throw new Error('User not found')
-  }
-
-  const next = {
-    ...current,
-    ...(patch.email !== undefined ? { email: patch.email.trim().toLowerCase() } : {}),
-    ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
-    ...(patch.authProvider !== undefined ? { authProvider: patch.authProvider } : {}),
-    ...(patch.externalSubject !== undefined ? { externalSubject: patch.externalSubject } : {}),
-    ...(patch.passwordHash !== undefined ? { passwordHash: patch.passwordHash } : {}),
-    ...(patch.passwordSalt !== undefined ? { passwordSalt: patch.passwordSalt } : {}),
-    ...(patch.permissions !== undefined ? { permissions: patch.permissions } : {}),
-    ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
-    updatedAt: nowForDriver(context.driver),
-  }
-
-  await context.db
-    .update(context.schema.users)
+  // Write only supplied fields so an unrelated edit cannot undo a concurrent change.
+  const { users } = context.schema
+  await context.db.update(users)
     .set({
-      email: next.email,
-      name: next.name,
-      authProvider: next.authProvider,
-      externalSubject: next.externalSubject,
-      passwordHash: next.passwordHash,
-      passwordSalt: next.passwordSalt,
-      permissionsJson: JSON.stringify(next.permissions),
-      disabled: next.disabled,
-      updatedAt: next.updatedAt,
+      email: patch.email?.trim().toLowerCase(),
+      name: patch.name?.trim(),
+      authProvider: patch.authProvider,
+      externalSubject: patch.externalSubject,
+      passwordHash: patch.passwordHash,
+      passwordSalt: patch.passwordSalt,
+      permissionsJson: JSON.stringify(patch.permissions),
+      disabled: patch.disabled,
+      updatedAt: nowForDriver(context.driver),
     })
-    .where(eq(context.schema.users.id, userId))
+    .where(eq(users.id, userId))
 
-  return next
+  const updated = await getUserById(context, userId)
+  if (!updated) throw new Error('User not found')
+  return updated
 }
 
 export async function deleteUser(context: MetaRepositoryContext, userId: string) {

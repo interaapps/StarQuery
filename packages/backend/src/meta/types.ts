@@ -75,23 +75,4 @@ export type OidcStateRecord = {
   createdAt: string
 }
 
-export type BootstrapConfig = {
-  users?: Array<{
-    email: string
-    name: string
-    password?: string
-    permissions?: string[]
-    roles?: string[]
-  }>
-  projects?: Array<{
-    slug?: string
-    name: string
-    description?: string
-    dataSources?: Array<{
-      name: string
-      type: DataSourceType
-      position?: number
-      config: Record<string, unknown>
-    }>
-  }>
-}
+export type { BootstrapConfig } from '../bootstrap/load-bootstrap-config.ts'

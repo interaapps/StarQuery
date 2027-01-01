@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import IndexTools from './IndexTools.vue'
+import DocumentList from '@/components/analysis/DocumentList.vue'
+import ResultTools from '@/components/analysis/ResultTools.vue'
+import { confirmProduction } from '@/services/production'
+
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
@@ -34,19 +40,37 @@ const props = defineProps<{
   data: DataSourceBrowserTabData
 }>()
 
+const treeView = ref(false)
+const { mobile } = useMobileLayout()
 const toast = useToast()
 const authStore = useAuthStore()
 const client = createBackendClient(props.data.serverUrl)
 const resultsTable = useTemplateRef<InstanceType<typeof ElasticsearchResultsTable>>('resultsTable')
 
 const selectedIndex = ref('')
-const requestBody = ref(DEFAULT_ELASTICSEARCH_QUERY)
+const requestBody = ref(props.data.initialFilter ?? DEFAULT_ELASTICSEARCH_QUERY)
 const isRunningSearch = ref(false)
 const isSaving = ref(false)
 const result = ref<ElasticsearchSearchResult | null>(null)
 const columns = ref<SQLTableColumn[]>([])
 const rows = ref<SQLTableRowDraft[]>([])
-const editorHeight = ref(220)
+const editorHeight = ref(185)
+const documents = computed(
+  () =>
+    result.value?.hits.map((hit) => ({
+      id: hit.id,
+      value: hit.source,
+      meta: hit.score == null ? hit.index : hit.index + ' · score ' + hit.score,
+    })) ?? [],
+)
+const requestError = computed(() => {
+  try {
+    parseElasticsearchQuery(requestBody.value)
+    return ''
+  } catch (e) {
+    return getErrorMessage(e, 'Invalid request body')
+  }
+})
 const from = ref(0)
 const size = ref(10)
 const trackTotalHits = ref(true)
@@ -152,7 +176,16 @@ function syncRequestControlsIntoBody(options?: { silent?: boolean }) {
   }
 }
 
-async function runSearchForIndex(index = selectedIndex.value) {
+async function runSearchForIndex(index = selectedIndex.value, replaceDrafts = false) {
+  if (isRunningSearch.value) return
+  if (!replaceDrafts && hasPendingChanges.value) {
+    toast.add({
+      severity: 'warn',
+      summary: 'Save or discard your changes before searching.',
+      life: 3000,
+    })
+    return
+  }
   if (!index) {
     result.value = null
     return
@@ -225,6 +258,11 @@ async function saveDocuments() {
     return
   }
 
+  if (
+    isSaving.value ||
+    !(await confirmProduction(props.data, 'Save document changes to ' + selectedIndex.value + '?'))
+  )
+    return
   isSaving.value = true
 
   try {
@@ -243,7 +281,7 @@ async function saveDocuments() {
       message: `${response.inserted} inserted, ${response.updated} updated, ${response.deleted} deleted.`,
       durationMs: response.tookMs ?? undefined,
     })
-    await runSearchForIndex()
+    await runSearchForIndex(selectedIndex.value, true)
   } catch (error) {
     const detail = getErrorMessage(error, 'The Elasticsearch documents could not be saved')
     pushLog({
@@ -328,6 +366,11 @@ function formatRequestBody() {
   }
 }
 
+function applyFilters(body: string) {
+  requestBody.value = body
+  from.value = 0
+  editorVisible.value = true
+}
 function resetRequestBody() {
   requestBody.value = DEFAULT_ELASTICSEARCH_QUERY
   from.value = 0
@@ -372,6 +415,11 @@ watch(
   },
   { immediate: true },
 )
+const emit = defineEmits<{ dirty: [value: boolean] }>()
+watch(
+  () => hasPendingChanges.value,
+  (value) => emit('dirty', value),
+)
 </script>
 
 <template>
@@ -380,16 +428,24 @@ watch(
       This server account can open the datasource but cannot run Elasticsearch searches on it.
     </Message>
 
-    <div class="min-h-0 flex flex-1 flex-col overflow-hidden">
+    <div class="document-browser min-h-0 flex flex-1 flex-col overflow-hidden">
       <div class="border-b app-border px-3 py-2 flex items-center justify-between gap-3">
         <div class="min-w-0 space-y-0.5">
-          <div class="text-xs uppercase tracking-[0.16em] opacity-55 mono">Elasticsearch</div>
+          <div class="text-xs uppercase tracking-[0.16em] opacity-55 mono truncate">Elasticsearch</div>
           <div class="truncate text-sm">
             {{ selectedIndex || 'No index selected' }}
           </div>
         </div>
 
         <div class="flex items-center gap-2">
+          <IndexTools
+            v-if="selectedIndex && canSearch"
+            :key="selectedIndex"
+            :data="data"
+            :index="selectedIndex"
+            :body="requestBody"
+            @apply="applyFilters"
+          />
           <Button
             size="small"
             icon="ti ti-refresh"
@@ -424,60 +480,60 @@ watch(
             <span class="text-xs uppercase tracking-[0.16em] opacity-60 mono">Request Body</span>
           </template>
 
+          <template #actions>
+            <Button
+              label="Format"
+              icon="ti ti-braces"
+              text
+              severity="secondary"
+              size="small"
+              @click="formatRequestBody"
+            />
+            <Button
+              label="Reset"
+              icon="ti ti-restore"
+              text
+              severity="secondary"
+              size="small"
+              @click="resetRequestBody"
+            />
+          </template>
           <template #default>
-            <div
-              class="grid grid-cols-[repeat(3,minmax(0,10rem))_auto_auto_1fr] gap-3 px-3 py-3 items-end"
-            >
-              <div class="flex flex-col gap-2">
-                <label class="text-sm opacity-70">From</label>
-                <InputNumber v-model="from" fluid :min="0" :use-grouping="false" size="small" />
-              </div>
-              <div class="flex flex-col gap-2">
-                <label class="text-sm opacity-70">Size</label>
-                <InputNumber
+            <div class="flex flex-wrap items-center gap-4 px-3 py-1.5">
+              <label class="flex items-center gap-2 text-xs"
+                >From<InputNumber
+                  v-model="from"
+                  input-class="w-20"
+                  :min="0"
+                  :use-grouping="false"
+                  size="small"
+              /></label>
+              <label class="flex items-center gap-2 text-xs"
+                >Size<InputNumber
                   v-model="size"
-                  fluid
+                  input-class="w-20"
                   :min="1"
                   :max="1000"
                   :use-grouping="false"
                   size="small"
-                />
-              </div>
-              <div class="flex items-center gap-3 pt-7">
-                <ToggleSwitch v-model="trackTotalHits" input-id="elasticsearch-track-total-hits" />
-                <label for="elasticsearch-track-total-hits" class="text-sm opacity-70"
-                  >Track total hits</label
-                >
-              </div>
-              <Button
-                label="Format JSON"
-                icon="ti ti-braces"
-                outlined
-                size="small"
-                @click="formatRequestBody"
-              />
-              <Button
-                label="Reset"
-                icon="ti ti-restore"
-                text
-                severity="secondary"
-                size="small"
-                @click="resetRequestBody"
-              />
+              /></label>
+              <label class="flex items-center gap-2 text-xs"
+                ><ToggleSwitch v-model="trackTotalHits" />Track total hits</label
+              >
             </div>
-
             <JsonEditor
               v-model="requestBody"
-              :height="`${editorHeight}px`"
+              :height="mobile ? 'clamp(7rem, 19dvh, 12rem)' : `${editorHeight}px`"
               :placeholder="requestPlaceholder"
               class="w-full"
               @submit="runSearchForIndex()"
             />
+            <p v-if="requestError" class="px-3 py-1 text-xs text-red-500">{{ requestError }}</p>
           </template>
         </CollapsiblePanel>
 
         <ResizeKnob
-          v-if="editorVisible"
+          v-if="editorVisible && !mobile"
           v-model:height="editorHeight"
           direction="vertical"
           :min-height="180"
@@ -487,19 +543,20 @@ watch(
 
         <CollapsiblePanel
           v-model:expanded="resultsVisible"
+          keep-mounted
           :root-class="
             resultsVisible
-              ? 'border-b app-border min-h-0 flex flex-1 flex-col'
+              ? 'document-results border-b app-border min-h-0 flex flex-1 flex-col'
               : 'border-b app-border shrink-0'
           "
-          body-class="border-t app-border min-h-0 flex-1 overflow-hidden"
+          body-class="document-grid relative border-t app-border min-h-0 flex-1 overflow-hidden"
         >
           <template #title>
             <span class="text-xs uppercase tracking-[0.16em] opacity-60 mono">Results</span>
           </template>
 
           <template #meta>
-            <span v-if="resultSummary" class="text-xs opacity-55 mono">
+            <span v-if="resultSummary" class="text-xs opacity-55 mono truncate">
               {{ resultSummary.returned }} returned
               <template v-if="resultSummary.total !== null">
                 / {{ resultSummary.total }} total</template
@@ -512,46 +569,62 @@ watch(
 
           <template #actions>
             <Button
-              icon="ti ti-plus"
-              aria-label="Add"
               size="small"
               text
-              rounded
-              severity="contrast"
-              :disabled="!canEditDocuments || !result || isRunningSearch || isSaving"
-              @click="addDocument"
+              severity="secondary"
+              :disabled="hasPendingChanges"
+              :icon="treeView ? 'ti ti-table' : 'ti ti-braces'"
+              :aria-label="treeView ? 'Show table' : 'Show documents'"
+              v-tooltip.bottom="treeView ? 'Show table' : 'Show original documents'"
+              @click="treeView = !treeView"
             />
-            <Button
-              icon="ti ti-trash"
-              aria-label="Delete"
-              size="small"
-              text
-              severity="contrast"
-              :disabled="!canEditDocuments || !result || isRunningSearch || isSaving"
-              @click="deleteDocuments"
+            <template v-if="!treeView">
+              <Button
+                icon="ti ti-plus"
+                aria-label="Add"
+                size="small"
+                text
+                rounded
+                severity="contrast"
+                :disabled="!canEditDocuments || !result || isRunningSearch || isSaving"
+                @click="addDocument"
+              />
+              <Button
+                icon="ti ti-trash"
+                aria-label="Delete"
+                size="small"
+                text
+                severity="contrast"
+                :disabled="!canEditDocuments || !result || isRunningSearch || isSaving"
+                @click="deleteDocuments"
+              />
+              <Button
+                icon="ti ti-restore"
+                aria-label="Discard"
+                v-tooltip="'Discard'"
+                size="small"
+                text
+                rounded
+                severity="contrast"
+                :disabled="!hasPendingChanges || isRunningSearch || isSaving"
+                @click="discardDocumentChanges"
+              />
+              <Button
+                icon="ti ti-device-floppy"
+                aria-label="Save"
+                text
+                rounded
+                size="small"
+                :loading="isSaving"
+                :disabled="!canEditDocuments || !hasPendingChanges || isRunningSearch"
+                @click="saveDocuments"
+              />
+            </template>
+            <ResultTools
+              :name="selectedIndex + ' · page ' + currentPage"
+              :rows="exportRows"
+              :columns="exportColumns"
             />
-            <Button
-              icon="ti ti-restore"
-              aria-label="Discard"
-              v-tooltip="'Discard'"
-              size="small"
-              text
-              rounded
-              severity="contrast"
-              :disabled="!hasPendingChanges || isRunningSearch || isSaving"
-              @click="discardDocumentChanges"
-            />
-            <Button
-              icon="ti ti-device-floppy"
-              aria-label="Save"
-              text
-              rounded
-              size="small"
-              :loading="isSaving"
-              :disabled="!canEditDocuments || !hasPendingChanges || isRunningSearch"
-              @click="saveDocuments"
-            />
-
             <DataExportButton
               :file-base-name="`${props.data.sourceName}-${selectedIndex || 'results'}`"
               :table-name="selectedIndex || 'results'"
@@ -562,7 +635,9 @@ watch(
           </template>
 
           <div class="relative h-full">
+            <DocumentList v-if="treeView" :documents="documents" />
             <ElasticsearchResultsTable
+              v-show="!treeView"
               ref="resultsTable"
               v-model:columns="columns"
               v-model:rows="rows"
@@ -574,7 +649,7 @@ watch(
           </div>
           <div
             v-if="result"
-            class="pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]"
+            :class="mobile ? 'page-controls' : 'pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]'"
           >
             <div class="pointer-events-auto">
               <DataPaginationBar
@@ -593,7 +668,7 @@ watch(
         </CollapsiblePanel>
 
         <ResizeKnob
-          v-if="logsVisible && logs.length"
+          v-if="!mobile && logsVisible && logs.length"
           v-model:height="logsHeight"
           direction="vertical"
           :min-height="120"

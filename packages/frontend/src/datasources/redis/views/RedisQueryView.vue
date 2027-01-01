@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { confirmProduction } from '@/services/production'
+
 import { computed, ref } from 'vue'
 import Textarea from 'primevue/textarea'
 import GenericQueryView from '@/datasources/shared/components/GenericQueryView.vue'
@@ -54,6 +56,11 @@ async function runCommand() {
     return
   }
 
+  if (
+    isRunning.value ||
+    !(await confirmProduction(props.data, 'Run Redis command?', command.value))
+  )
+    return
   isRunning.value = true
   const startedAt = performance.now()
 

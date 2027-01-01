@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { preferences } from '@/services/preferences'
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import { useAgentStore } from '@/stores/agent-store'
+import { agentSourceKey, schemaAttachment } from '@/services/agent-context'
+import { confirmProduction } from '@/services/production'
+
+import { tableDraft } from '../table-draft'
+import { browseSchema } from '../lookup-literal'
+import { relationKey } from '../relation-context'
+import { loadRelations, type Relation } from '../relations'
+import { computed, onMounted, ref, watch, provide, onBeforeUnmount } from 'vue'
 import type { SQLNamespace } from '@codemirror/lang-sql'
 import Button from 'primevue/button'
 import { buildSqlCompletionCatalog } from '@/datasources/shared-sql/completion'
@@ -15,7 +25,10 @@ import SQLEditor from '@/components/editors/SQLEditor.vue'
 import GenericTableView from '@/datasources/shared/components/GenericTableView.vue'
 import { createBackendClient } from '@/services/backend-api'
 import { getErrorMessage } from '@/services/error-message'
-import { dataSourceReadPermissionTargets } from '@/services/permissions'
+import {
+  dataSourceReadPermissionTargets,
+  dataSourceWritePermissionTargets,
+} from '@/services/permissions'
 import { useAuthStore } from '@/stores/auth-store.ts'
 import { useTabsStore } from '@/stores/tabs-store.ts'
 import { useWorkspaceStore } from '@/stores/workspace-store.ts'
@@ -35,6 +48,9 @@ const props = defineProps<{
 }>()
 
 const authStore = useAuthStore()
+const { mobile } = useMobileLayout()
+const agent = useAgentStore()
+provide(agentSourceKey, () => props.data)
 const tabsStore = useTabsStore()
 const workspaceStore = useWorkspaceStore()
 const client = createBackendClient(props.data.serverUrl)
@@ -45,7 +61,7 @@ const tableDetails = ref<SQLTableDetails | null>(null)
 const columns = ref<SQLTableColumn[]>([])
 const rows = ref<SQLTableRowDraft[]>([])
 const page = ref(1)
-const pageSize = ref(50)
+const pageSize = ref(preferences.value.pageSize)
 const total = ref(0)
 const whereInput = ref(props.data.whereClause ?? '')
 const appliedWhereClause = ref(props.data.whereClause?.trim() ?? '')
@@ -146,18 +162,9 @@ const serializeRowForSave = (rowValues: Record<string, unknown>) =>
   )
 
 const buildDraftRows = (resultRows: Record<string, unknown>[]) =>
-  resultRows.map((row) => {
-    const normalized = Object.fromEntries(
-      columns.value.map((column) => [column.field, normalizeCellValue(column, row[column.field])]),
-    )
-
-    return {
-      id: createRowId(),
-      values: normalized,
-      original: { ...normalized },
-      state: 'clean' as const,
-    }
-  })
+  resultRows.map((row) =>
+    tableDraft(createRowId(), row, columns.value, tableDetails.value!.primaryKeys, normalizeCellValue),
+  )
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const paginationSummary = computed(() => `${total.value} row${total.value === 1 ? '' : 's'}`)
@@ -197,6 +204,7 @@ const hasPendingChanges = computed(() => rows.value.some((row) => row.state !== 
 const sourceRecord = computed(() =>
   workspaceStore.dataSources.find((source) => source.id === props.data.sourceId),
 )
+const configuredSchema = sourceRecord.value?.config.schema
 const sourceType = computed<DataSourceType>(
   () => props.data.sourceType ?? sourceRecord.value?.type ?? 'mysql',
 )
@@ -205,14 +213,19 @@ const canQueryTable = computed(() =>
     dataSourceReadPermissionTargets(props.data.projectId, props.data.sourceId),
   ),
 )
-const canEditTable = computed(
-  () =>
-    supportsDataEditor(sourceType.value, workspaceStore.serverInfo) &&
-    authStore.hasPermission(
-      dataSourceReadPermissionTargets(props.data.projectId, props.data.sourceId),
-    ),
+const canRunSql = computed(() =>
+  authStore.hasPermission(
+    dataSourceWritePermissionTargets(props.data.projectId, props.data.sourceId),
+  ),
 )
+const canEditTable = computed(
+  () => canRunSql.value && supportsDataEditor(sourceType.value, workspaceStore.serverInfo),
+)
+const insertOnly = computed(() => tableDetails.value?.primaryKeys.length === 0)
 const statusMessage = computed(() => {
+  if (canEditTable.value && insertOnly.value)
+    return 'No primary key. You can add rows, but existing rows are read-only.'
+  if (!canRunSql.value) return null
   if (appliedWhereClause.value) {
     return `Filtered by: ${appliedWhereClause.value}`
   }
@@ -255,10 +268,50 @@ watch(
   { immediate: true },
 )
 
+const links = ref<Relation[]>([])
+provide(
+  relationKey,
+  computed(() => ({
+    links: links.value,
+    data: props.data,
+    canRun: canRunSql.value,
+    schema: browseSchema(sourceType.value, sourceRecord.value?.config.schema),
+    filter: (sql: string, append: boolean) => {
+      whereInput.value =
+        append && appliedWhereClause.value ? '(' + appliedWhereClause.value + ') AND ' + sql : sql
+      void applyWhereClause()
+    },
+    sort: (field: string, append: boolean) => {
+      const name = quoteIdentifier(field, sourceType.value)
+      const current = appliedSortClause.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const direction = current.includes(name + ' ASC') ? ' DESC' : ' ASC'
+      sortInput.value = [
+        ...(append ? current.filter((s) => !s.startsWith(name + ' ')) : []),
+        name + direction,
+      ].join(', ')
+      void applySortClause()
+    },
+  })),
+)
+let controller: AbortController | undefined
+onBeforeUnmount(() => controller?.abort())
+async function refreshLinks() {
+  const source = sourceRecord.value
+  if (!source || !canRunSql.value) return
+  controller?.abort()
+  const request = (controller = new AbortController())
+  const result = await loadRelations(client, source, true, request.signal)
+  if (!request.signal.aborted)
+    links.value = result.links.filter((link) => link.table === props.data.tableName)
+}
 const fetchTableDetails = async () => {
+  void refreshLinks()
   const details = (
     await client.get(
-      `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${props.data.tableName}`,
+      `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${encodeURIComponent(props.data.tableName)}`,
     )
   ).data as SQLTableDetails
   tableDetails.value = details
@@ -277,6 +330,90 @@ const fetchTableDetails = async () => {
     appliedSortClause.value = props.data.sortClause?.trim() || defaultSortClause.value
   }
 }
+
+// Keep charts and the grid on the same dialect, filters and permissions.
+function tableQuery(
+  page: number,
+  pageSize: number,
+  orderByClause: string,
+  whereClause: string,
+  fallbackOrderByClause: string,
+) {
+  return buildTableQuery({
+    schema: browseSchema(sourceType.value, configuredSchema),
+    sourceType: sourceType.value,
+    tableName: props.data.tableName,
+    orderByClause,
+    fallbackOrderByClause,
+    page,
+    pageSize,
+    whereClause,
+  })
+}
+async function readSqlPage(query: string, signal?: AbortSignal) {
+  const response = (
+    await client.post(
+      `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/query`,
+      {
+        query,
+      },
+      { signal },
+    )
+  ).data as {
+    results: SQLExecutionResult[]
+  }
+
+  const [countResult, rowsResult] = response.results
+  if (countResult?.type !== 'SELECT' || rowsResult?.type !== 'SELECT') {
+    throw new Error('The table query did not return the expected result set')
+  }
+
+  const countColumn = countResult.columns[0]
+  const nextTotal = Number(countResult.rows[0]?.[countColumn] ?? 0)
+
+  return { rowsResult, nextTotal }
+}
+
+const chartRowLimit = 50000
+const chartRows = computed(() => {
+  if (
+    !canQueryTable.value ||
+    hasPendingChanges.value ||
+    isLoading.value ||
+    isSaving.value ||
+    total.value > chartRowLimit ||
+    !defaultSortClause.value
+  )
+    return
+  const expected = total.value
+  const order = appliedSortClause.value || defaultSortClause.value
+  const fallback = defaultSortClause.value
+  const where = appliedWhereClause.value
+  const asSql = canRunSql.value
+  const path = `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${encodeURIComponent(props.data.tableName)}/rows`
+  return async (signal?: AbortSignal) => {
+    const rows: Record<string, unknown>[] = []
+    if (asSql) {
+      const { rowsResult, nextTotal } = await readSqlPage(
+        tableQuery(1, expected, order, where, fallback),
+        signal,
+      )
+      if (nextTotal !== expected || rowsResult.rows.length !== expected)
+        throw new Error('Refresh the table before loading all pages.')
+      return rowsResult.rows.map(serializeRowForSave)
+    }
+    for (let page = 1; rows.length < expected; page++) {
+      const { data } = await client.get<{ rows: Record<string, unknown>[]; total: number }>(path, {
+        params: { page, pageSize: 1000 },
+        signal,
+      })
+      if (Number(data.total) !== expected || !data.rows.length)
+        throw new Error('Refresh the table before loading all pages.')
+      rows.push(...data.rows.map(serializeRowForSave))
+    }
+    return rows
+  }
+})
 
 const loadRows = async (options?: {
   page?: number
@@ -303,40 +440,37 @@ const loadRows = async (options?: {
       throw new Error('The table definition could not be loaded')
     }
 
+    if (!canRunSql.value) {
+      const table = encodeURIComponent(props.data.tableName)
+      const { data } = await client.get<{ rows: Record<string, unknown>[]; total: number }>(
+        `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${table}/rows`,
+        { params: { page: requestedPage, pageSize: requestedPageSize } },
+      )
+      columns.value = tableDetails.value.columns.map((column) => ({
+        ...column,
+        field: column.field || column.name,
+      }))
+      rows.value = buildDraftRows(data.rows)
+      total.value = Number(data.total)
+      page.value = requestedPage
+      pageSize.value = requestedPageSize
+      return { ok: true, durationMs: Math.round(performance.now() - startedAt), query: undefined }
+    }
+
     const fallbackOrderByClause = defaultSortClause.value
     if (!fallbackOrderByClause) {
       throw new Error('The table does not expose any sortable columns')
     }
 
-    const query = buildTableQuery({
-      sourceType: sourceType.value,
-      tableName: props.data.tableName,
-      orderByClause: requestedSortClause,
+    const query = tableQuery(
+      requestedPage,
+      requestedPageSize,
+      requestedSortClause,
+      requestedWhereClause,
       fallbackOrderByClause,
-      page: requestedPage,
-      pageSize: requestedPageSize,
-      whereClause: requestedWhereClause,
-    })
+    )
     executedQuery = query
-
-    const response = (
-      await client.post(
-        `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/query`,
-        {
-          query,
-        },
-      )
-    ).data as {
-      results: SQLExecutionResult[]
-    }
-
-    const [countResult, rowsResult] = response.results
-    if (countResult?.type !== 'SELECT' || rowsResult?.type !== 'SELECT') {
-      throw new Error('The table query did not return the expected result set')
-    }
-
-    const countColumn = countResult.columns[0]
-    const nextTotal = Number(countResult.rows[0]?.[countColumn] ?? 0)
+    const { rowsResult, nextTotal } = await readSqlPage(query)
     const visibleColumns = rowsResult.columns.length
       ? rowsResult.columns
       : tableDetails.value.columns.map((column) => column.name)
@@ -385,8 +519,8 @@ const loadRows = async (options?: {
 }
 
 const refreshTable = async () => {
-  if (!canQueryTable.value) return
-  await fetchTableDetails()
+  if (!canQueryTable.value || isLoading.value || isSaving.value || guardPendingChanges()) return
+  tableDetails.value = null
   await loadRows()
 }
 
@@ -403,6 +537,18 @@ const guardPendingChanges = () => {
 
 const saveChanges = async () => {
   if (!canEditTable.value || !tableDetails.value) return
+  if (
+    isSaving.value ||
+    !(await confirmProduction(
+      props.data,
+      'Save ' +
+        rows.value.filter((r) => r.state !== 'clean').length +
+        ' row changes to ' +
+        props.data.tableName +
+        '?',
+    ))
+  )
+    return
   isSaving.value = true
   const startedAt = performance.now()
 
@@ -412,6 +558,7 @@ const saveChanges = async () => {
       .map((row) =>
         Object.fromEntries(
           columns.value.flatMap((column) =>
+            !Object.prototype.hasOwnProperty.call(row.values, column.field) ||
             shouldOmitInsertedValue(column, row.values[column.field])
               ? []
               : [[column.field, normalizeCellValue(column, row.values[column.field])]],
@@ -429,17 +576,17 @@ const saveChanges = async () => {
         )
 
         return {
-          original: serializeRowForSave(row.original!),
+          original: row.original!,
           changes,
         }
       })
 
     const deletedRows = rows.value
       .filter((row) => row.state === 'deleted' && row.original)
-      .map((row) => serializeRowForSave(row.original!))
+      .map((row) => row.original!)
 
-    await client.post(
-      `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${props.data.tableName}/save`,
+    const { data: saved } = await client.post<{ inserted: number; updated: number; deleted: number }>(
+      `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${encodeURIComponent(props.data.tableName)}/save`,
       {
         primaryKeys: tableDetails.value.primaryKeys,
         insertedRows,
@@ -451,7 +598,7 @@ const saveChanges = async () => {
     pushLog({
       level: 'success',
       title: 'Changes saved',
-      message: `${insertedRows.length + updatedRows.length + deletedRows.length} change set(s) applied`,
+      message: `${saved.inserted + saved.updated + saved.deleted} row(s) saved`,
       durationMs: Math.round(performance.now() - startedAt),
     })
 
@@ -514,6 +661,11 @@ const applyWhereClause = async () => {
     return
   }
 
+  if (
+    normalizedWhereClause &&
+    !(await confirmProduction(props.data, 'Apply SQL filter?', normalizedWhereClause))
+  )
+    return
   whereInput.value = nextWhereClause
   const result = await loadRows({
     whereClause: normalizedWhereClause,
@@ -534,6 +686,11 @@ const applyWhereClause = async () => {
 }
 
 const applySortClause = async () => {
+  if (
+    sortInput.value &&
+    !(await confirmProduction(props.data, 'Apply SQL sort expression?', sortInput.value))
+  )
+    return
   if (!canQueryTable.value) return
   if (guardPendingChanges()) return
 
@@ -623,7 +780,6 @@ const clearWhereClause = async () => {
 }
 
 onMounted(async () => {
-  await fetchTableDetails()
   if (canQueryTable.value) {
     await loadRows()
     return
@@ -644,13 +800,17 @@ onMounted(async () => {
     v-model:rows="rows"
     :can-load-rows="canQueryTable"
     :can-edit="canEditTable"
+    :insert-only="insertOnly"
     :is-loading="isLoading"
     :is-saving="isSaving"
     :file-base-name="`${props.data.sourceName}-${props.data.tableName}`"
     :table-name="props.data.tableName"
     :page="page"
     :page-size="pageSize"
+    :page-size-options="canRunSql ? undefined : [5, 10, 15, 25, 50, 100, 200, 500, 1000]"
     :total-pages="pageCount"
+    :total-rows="hasPendingChanges ? undefined : total"
+    :chart-rows="chartRows"
     :pagination-summary="paginationSummary"
     :pagination-disabled="!canQueryTable"
     :can-previous-page="page > 1"
@@ -669,11 +829,23 @@ onMounted(async () => {
     @update:page="changePage"
     @update:page-size="changePageSize"
   >
-    <template #filters>
-      <div class="flex items-center gap-2 min-w-0 flex-[1.4]">
+    <template #toolbar-actions-suffix>
+      <Button
+        v-if="agent.available && tableDetails"
+        text
+        severity="secondary"
+        size="small"
+        icon="ti ti-sparkles"
+        aria-label="Attach table schema to chat"
+        v-tooltip.bottom="'Attach table schema to chat'"
+        @click="agent.add(data, schemaAttachment(tableDetails))"
+      />
+    </template>
+    <template v-if="canRunSql" #filters>
+      <div class="flex items-center gap-2 min-w-0 flex-[1.4_1_18rem]">
         <span class="text-xs uppercase tracking-[0.16em] opacity-55 mono">Where</span>
         <div
-          class="flex-1 min-w-[18rem] rounded-md border app-border bg-white dark:bg-neutral-950 px-2"
+          class="flex-1 min-w-0 overflow-hidden rounded-md border app-border bg-white dark:bg-neutral-950 px-2"
         >
           <SQLEditor
             v-model="whereInput"
@@ -688,7 +860,18 @@ onMounted(async () => {
           />
         </div>
         <Button
+          v-if="mobile"
+          icon="ti ti-check"
+          aria-label="Apply filter"
+          size="small"
+          text
+          severity="secondary"
+          :disabled="!canQueryTable"
+          @click="applyWhereClause"
+        />
+        <Button
           icon="ti ti-x"
+          aria-label="Clear filter"
           size="small"
           text
           severity="secondary"
@@ -697,10 +880,10 @@ onMounted(async () => {
         />
       </div>
 
-      <div class="flex items-center gap-2 min-w-0 flex-[1.2]">
+      <div class="flex items-center gap-2 min-w-0 flex-[1.2_1_17rem]">
         <span class="text-xs uppercase tracking-[0.16em] opacity-55 mono">Sort</span>
         <div
-          class="flex-1 min-w-[16rem] rounded-md border app-border bg-white dark:bg-neutral-950 px-2"
+          class="flex-1 min-w-0 overflow-hidden rounded-md border app-border bg-white dark:bg-neutral-950 px-2"
         >
           <SQLEditor
             v-model="sortInput"
@@ -716,6 +899,7 @@ onMounted(async () => {
         </div>
         <Button
           icon="ti ti-check"
+          aria-label="Apply sort"
           size="small"
           text
           severity="secondary"
@@ -724,6 +908,7 @@ onMounted(async () => {
         />
         <Button
           icon="ti ti-rotate-2"
+          aria-label="Reset sort"
           size="small"
           text
           severity="secondary"

@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { useMobileLayout } from '@/composables/useMobileLayout'
+import CollectionTools from './CollectionTools.vue'
+import DocumentList from '@/components/analysis/DocumentList.vue'
+import ResultTools from '@/components/analysis/ResultTools.vue'
+import { confirmProduction } from '@/services/production'
+
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
@@ -46,6 +52,7 @@ const props = defineProps<{
   data: DataSourceBrowserTabData
 }>()
 
+const treeView = ref(false)
 const toast = useToast()
 const authStore = useAuthStore()
 const client = createBackendClient(props.data.serverUrl)
@@ -53,12 +60,29 @@ const resultsTable = useTemplateRef<InstanceType<typeof MongoDbResultsTable>>('r
 
 const databaseName = ref('')
 const collectionName = ref('')
-const filterJson = ref(DEFAULT_MONGODB_FILTER)
+const filterJson = ref(props.data.initialFilter ?? DEFAULT_MONGODB_FILTER)
 const sortJson = ref(DEFAULT_MONGODB_SORT)
 const projectionJson = ref(DEFAULT_MONGODB_PROJECTION)
 const skip = ref(0)
 const limit = ref(25)
-const queryHeight = ref(170)
+const queryHeight = ref(140)
+const { mobile } = useMobileLayout()
+const viewerVisible = ref(!mobile.value)
+const editors = { Filter: filterJson, Sort: sortJson, Projection: projectionJson }
+const selectedEditor = ref<keyof typeof editors>('Filter')
+const queryError = computed(() => {
+  for (const [name, value] of Object.entries(editors)) {
+    try {
+      parseMongoEditorObject(value.value, name)
+    } catch (e) {
+      return getErrorMessage(e, name + ' is invalid')
+    }
+  }
+  return ''
+})
+const documents = computed(
+  () => result.value?.documents.map((doc) => ({ id: doc.idLabel, value: doc.document })) ?? [],
+)
 const viewerWidth = ref(420)
 const logsHeight = ref(160)
 const queryVisible = ref(true)
@@ -205,6 +229,8 @@ function duplicateSelectedDocuments() {
     return
   }
 
+  if (!resultsTable.value?.getSelectedRows().length && focusedRowIndex.value !== null)
+    resultsTable.value?.focusRow(focusedRowIndex.value)
   const nextIndex = resultsTable.value?.duplicateSelectedRows?.()
   if (typeof nextIndex === 'number') {
     focusedRowIndex.value = nextIndex
@@ -219,7 +245,9 @@ function resetDocumentViewer() {
 }
 
 function restoreFocusedDocument() {
-  if (!pendingFocusDocumentKey.value || !result.value) {
+  if (!result.value) return
+  if (!pendingFocusDocumentKey.value) {
+    focusedRowIndex.value = result.value.documents.length ? 0 : null
     return
   }
 
@@ -232,7 +260,7 @@ function restoreFocusedDocument() {
     if (result.value.documents.length) {
       resultsTable.value?.focusRow(0)
     } else {
-      startNewDocument()
+      focusedRowIndex.value = null
     }
     return
   }
@@ -240,7 +268,16 @@ function restoreFocusedDocument() {
   resultsTable.value?.focusRow(nextIndex)
 }
 
-async function runQuery(options?: { keepPage?: boolean }) {
+async function runQuery(options?: { keepPage?: boolean; replaceDrafts?: boolean }) {
+  if (isRunningQuery.value) return
+  if (!options?.replaceDrafts && (hasPendingChanges.value || documentEditorError.value)) {
+    toast.add({
+      severity: 'warn',
+      summary: 'Save or discard your changes before running a query.',
+      life: 3000,
+    })
+    return
+  }
   if (!hasSelectedCollection.value) {
     result.value = null
     columns.value = []
@@ -450,6 +487,20 @@ async function saveChanges() {
     return
   }
 
+  if (
+    isSavingChanges.value ||
+    !(await confirmProduction(
+      props.data,
+      'Save changes to ' + collectionName.value + '?',
+      mutations.inserted.length +
+        ' inserts · ' +
+        mutations.updated.length +
+        ' updates · ' +
+        mutations.deleted.length +
+        ' deletes',
+    ))
+  )
+    return
   isSavingChanges.value = true
 
   try {
@@ -494,7 +545,7 @@ async function saveChanges() {
     })
     pendingFocusDocumentKey.value =
       selectedDocumentId.value !== null ? JSON.stringify(selectedDocumentId.value) : null
-    await runQuery({ keepPage: true })
+    await runQuery({ keepPage: true, replaceDrafts: true })
   } catch (error) {
     const detail = getErrorMessage(error, 'The MongoDB changes could not be saved')
     pushLog({
@@ -514,7 +565,7 @@ async function discardChanges() {
     return
   }
 
-  await runQuery({ keepPage: true })
+  await runQuery({ keepPage: true, replaceDrafts: true })
   pushLog({
     level: 'info',
     title: 'Changes discarded',
@@ -610,7 +661,7 @@ watch(
     await loadCollectionItems()
     columns.value = []
     rows.value = []
-    startNewDocument()
+    focusedRowIndex.value = null
   },
   { immediate: true },
 )
@@ -624,7 +675,7 @@ watch(
 )
 
 watch(documentJson, (nextDocumentJson) => {
-  if (hydratingDocumentViewer.value || focusedRowIndex.value === null) {
+  if (!canWrite.value || hydratingDocumentViewer.value || focusedRowIndex.value === null) {
     return
   }
 
@@ -663,6 +714,11 @@ watch(
   },
   { deep: true },
 )
+const emit = defineEmits<{ dirty: [value: boolean] }>()
+watch(
+  () => hasPendingChanges.value || !!documentEditorError.value,
+  (value) => emit('dirty', value),
+)
 </script>
 
 <template>
@@ -686,6 +742,14 @@ watch(
       </div>
 
       <div class="flex items-center gap-2">
+        <CollectionTools
+          v-if="hasSelectedCollection && canQuery"
+          :key="databaseName + '/' + collectionName"
+          :data="data"
+          :database="databaseName"
+          :collection="collectionName"
+          :documents="documents"
+        />
         <Button
           icon="ti ti-player-play"
           label="Run"
@@ -703,7 +767,7 @@ watch(
 
     <div
       v-else-if="!hasSelectedCollection"
-      class="m-3 mb-0 rounded-2xl border app-border overflow-hidden"
+      class="collection-list m-3 mb-0 rounded-2xl border app-border overflow-hidden"
     >
       <div class="border-b app-border px-3 py-2 flex items-center justify-between gap-3">
         <div>
@@ -743,7 +807,7 @@ watch(
     </div>
 
     <template v-else>
-      <div class="min-h-0 flex flex-1 flex-col overflow-hidden">
+      <div class="document-browser min-h-0 flex flex-1 flex-col overflow-hidden">
         <CollapsiblePanel
           v-model:expanded="queryVisible"
           title="Query"
@@ -773,61 +837,52 @@ watch(
             />
           </template>
 
-          <div class="grid grid-cols-[repeat(2,minmax(0,10rem))_1fr] gap-3 px-3 py-3 items-end">
-            <div class="flex flex-col gap-2">
-              <label class="text-sm opacity-70">Skip</label>
-              <InputNumber v-model="skip" fluid :min="0" :use-grouping="false" size="small" />
-            </div>
-            <div class="flex flex-col gap-2">
-              <label class="text-sm opacity-70">Limit</label>
-              <InputNumber
+          <div class="flex flex-wrap items-center gap-2 px-3 py-1.5">
+            <button
+              v-for="(_, name) in editors"
+              :key="name"
+              class="rounded-md text-xs px-2 py-1.5"
+              :class="
+                selectedEditor === name
+                  ? 'bg-primary-500/10 text-primary-700 dark:text-primary-300'
+                  : 'opacity-65 hover:opacity-100'
+              "
+              @click="selectedEditor = name"
+            >
+              {{ name }}
+            </button>
+            <label class="ml-auto flex items-center gap-2 text-xs"
+              >Skip<InputNumber
+                v-model="skip"
+                input-class="w-20"
+                :min="0"
+                :use-grouping="false"
+                size="small"
+            /></label>
+            <label class="flex items-center gap-2 text-xs"
+              >Limit<InputNumber
                 v-model="limit"
-                fluid
+                input-class="w-20"
                 :min="1"
                 :max="500"
                 :use-grouping="false"
                 size="small"
-              />
-            </div>
-            <div />
+            /></label>
           </div>
-
-          <div class="grid min-h-0 grid-cols-3 gap-3 px-3 pb-3">
-            <div class="min-w-0">
-              <div class="mb-2 text-xs uppercase tracking-[0.14em] opacity-50 mono">Filter</div>
-              <JsonEditor
-                v-model="filterJson"
-                :height="`${queryHeight}px`"
-                class="w-full"
-                placeholder="{\n}"
-                @submit="runQuery()"
-              />
-            </div>
-            <div class="min-w-0">
-              <div class="mb-2 text-xs uppercase tracking-[0.14em] opacity-50 mono">Sort</div>
-              <JsonEditor
-                v-model="sortJson"
-                :height="`${queryHeight}px`"
-                class="w-full"
-                placeholder="{\n}"
-                @submit="runQuery()"
-              />
-            </div>
-            <div class="min-w-0">
-              <div class="mb-2 text-xs uppercase tracking-[0.14em] opacity-50 mono">Projection</div>
-              <JsonEditor
-                v-model="projectionJson"
-                :height="`${queryHeight}px`"
-                class="w-full"
-                placeholder="{\n}"
-                @submit="runQuery()"
-              />
-            </div>
-          </div>
+          <JsonEditor
+            v-for="(_, name) in editors"
+            :key="name"
+            v-show="selectedEditor === name"
+            v-model="editors[name].value"
+            :height="mobile ? 'clamp(7rem, 19dvh, 12rem)' : queryHeight + 'px'"
+            class="w-full"
+            @submit="runQuery()"
+          />
+          <p v-if="queryError" class="px-3 py-1 text-xs text-red-500">{{ queryError }}</p>
         </CollapsiblePanel>
 
         <ResizeKnob
-          v-if="queryVisible"
+          v-if="queryVisible && !mobile"
           v-model:height="queryHeight"
           direction="vertical"
           :min-height="110"
@@ -837,9 +892,10 @@ watch(
 
         <CollapsiblePanel
           v-model:expanded="resultsVisible"
+          keep-mounted
           :root-class="
             resultsVisible
-              ? 'border-b app-border min-h-0 flex flex-1 flex-col'
+              ? 'document-results border-b app-border min-h-0 flex flex-1 flex-col'
               : 'border-b app-border shrink-0'
           "
           body-class="border-t app-border min-h-0 h-full flex-1 overflow-hidden"
@@ -849,56 +905,96 @@ watch(
           </template>
 
           <template #meta>
-            <span v-if="resultSummary" class="text-xs opacity-55 mono">{{ resultSummary }}</span>
+            <span v-if="resultSummary" class="text-xs opacity-55 mono truncate">{{
+              resultSummary
+            }}</span>
           </template>
 
           <template #actions>
             <Button
-              icon="ti ti-refresh"
+              size="small"
               text
               severity="secondary"
-              size="small"
-              :disabled="isRunningQuery || isSavingChanges"
-              @click="runQuery({ keepPage: true })"
+              :disabled="hasPendingChanges || !!documentEditorError"
+              :icon="treeView ? 'ti ti-table' : 'ti ti-braces'"
+              :aria-label="treeView ? 'Show table' : 'Show documents'"
+              v-tooltip.bottom="treeView ? 'Show table' : 'Show documents'"
+              @click="treeView = !treeView"
             />
             <Button
-              icon="ti ti-device-floppy"
-              text
-              :severity="hasUnsavedChanges ? 'primary' : 'secondary'"
+              v-if="!treeView"
               size="small"
-              :loading="isSavingChanges"
-              :disabled="!canWrite || !hasUnsavedChanges || isRunningQuery"
-              @click="saveChanges"
-            />
-            <Button
-              icon="ti ti-reload"
               text
-              severity="contrast"
-              size="small"
-              :disabled="!hasUnsavedChanges || isRunningQuery || isSavingChanges"
-              @click="discardChanges"
+              :severity="viewerVisible ? 'primary' : 'secondary'"
+              icon="ti ti-layout-sidebar-right"
+              aria-label="Toggle document viewer"
+              v-tooltip.bottom="'Toggle document viewer'"
+              @click="viewerVisible = !viewerVisible"
             />
-            <Button
-              icon="ti ti-plus"
-              aria-label="Add document"
-              severity="contrast"
-              rounded
-              text
-              size="small"
-              :disabled="!canWrite || isRunningQuery || isSavingChanges"
-              @click="startNewDocument"
+            <template v-if="!treeView">
+              <Button
+                icon="ti ti-refresh"
+                text
+                severity="secondary"
+                size="small"
+                :disabled="isRunningQuery || isSavingChanges"
+                @click="runQuery({ keepPage: true })"
+              />
+              <Button
+                icon="ti ti-device-floppy"
+                text
+                :severity="hasUnsavedChanges ? 'primary' : 'secondary'"
+                size="small"
+                :loading="isSavingChanges"
+                :disabled="!canWrite || !hasUnsavedChanges || isRunningQuery"
+                @click="saveChanges"
+              />
+              <Button
+                icon="ti ti-reload"
+                text
+                severity="contrast"
+                size="small"
+                :disabled="!hasUnsavedChanges || isRunningQuery || isSavingChanges"
+                @click="discardChanges"
+              />
+              <Button
+                icon="ti ti-plus"
+                aria-label="Add document"
+                severity="contrast"
+                rounded
+                text
+                size="small"
+                :disabled="!canWrite || isRunningQuery || isSavingChanges"
+                @click="startNewDocument"
+              />
+              <Button
+                icon="ti ti-copy-plus"
+                aria-label="Duplicate document"
+                v-tooltip.bottom="'Duplicate document'"
+                size="small"
+                text
+                severity="secondary"
+                :disabled="
+                  !canWrite || isRunningQuery || isSavingChanges || focusedRowIndex === null
+                "
+                @click="duplicateSelectedDocuments"
+              />
+              <Button
+                icon="ti ti-trash"
+                aria-label="Delete"
+                text
+                rounded
+                severity="contrast"
+                size="small"
+                :disabled="!canWrite || isRunningQuery || isSavingChanges"
+                @click="deleteSelectedDocuments"
+              />
+            </template>
+            <ResultTools
+              :name="collectionName + ' · page ' + currentPage"
+              :rows="exportRows"
+              :columns="exportColumns"
             />
-            <Button
-              icon="ti ti-trash"
-              aria-label="Delete"
-              text
-              rounded
-              severity="contrast"
-              size="small"
-              :disabled="!canWrite || isRunningQuery || isSavingChanges"
-              @click="deleteSelectedDocuments"
-            />
-
             <DataExportButton
               :file-base-name="`${props.data.sourceName}-${databaseName}-${collectionName}`"
               :table-name="collectionName"
@@ -908,14 +1004,16 @@ watch(
             />
           </template>
 
-          <div class="relative min-h-0 h-full">
-            <div class="min-h-0 flex h-full overflow-hidden">
+          <div class="document-grid relative min-h-0 h-full">
+            <DocumentList v-if="treeView" :documents="documents" />
+            <div v-show="!treeView" class="document-panes min-h-0 flex h-full overflow-hidden">
               <div class="min-h-0 min-w-0 flex-1">
                 <MongoDbResultsTable
                   ref="resultsTable"
                   v-model:columns="columns"
                   v-model:rows="rows"
                   v-model:focused-row-index="focusedRowIndex"
+                  :can-edit="canWrite"
                   :result="result"
                   :loading="isRunningQuery"
                   class="h-full"
@@ -923,6 +1021,7 @@ watch(
               </div>
 
               <ResizeKnob
+                v-if="viewerVisible && !mobile"
                 v-model:width="viewerWidth"
                 :min-width="280"
                 :max-width="760"
@@ -930,7 +1029,11 @@ watch(
                 class="border-r app-border"
               />
 
-              <div :style="{ width: `${viewerWidth}px` }" class="min-h-0 min-w-0 shrink-0">
+              <div
+                v-if="viewerVisible"
+                :style="{ width: mobile ? '100%' : `min(${viewerWidth}px, 55%)` }"
+                class="min-h-0 min-w-0 shrink-0"
+              >
                 <MongoDbDocumentViewer
                   v-model="documentJson"
                   :mode="documentViewerMode"
@@ -948,7 +1051,7 @@ watch(
 
             <div
               v-if="result"
-              class="pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]"
+              :class="mobile ? 'page-controls' : 'pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]'"
             >
               <div class="pointer-events-auto">
                 <DataPaginationBar
@@ -968,7 +1071,7 @@ watch(
         </CollapsiblePanel>
 
         <ResizeKnob
-          v-if="logsVisible && logs.length"
+          v-if="!mobile && logsVisible && logs.length"
           v-model:height="logsHeight"
           direction="vertical"
           :min-height="120"

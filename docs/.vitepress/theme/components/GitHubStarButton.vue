@@ -45,6 +45,7 @@ onMounted(async () => {
     target="_blank"
     rel="noreferrer"
   >
+    <svg class="mr-2" aria-hidden="true" width="17" height="17"><use href="/brands.svg#github" /></svg>
     {{ label }}
   </a>
 </template>

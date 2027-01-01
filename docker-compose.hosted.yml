@@ -10,11 +10,12 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       STARQUERY_MODE: hosted
+      STARQUERY_SQL_ADMIN: "${STARQUERY_SQL_ADMIN:-false}"
       STARQUERY_SERVER_NAME: StarQuery Hosted
       STARQUERY_META_DRIVER: sqlite
       STARQUERY_META_SQLITE_PATH: /var/lib/starquery/starquery-meta.sqlite
     ports:
-      - '8080:8080'
+      - '${STARQUERY_BIND_ADDRESS:-127.0.0.1}:8080:8080'
     volumes:
       - starquery-app-data:/var/lib/starquery
     restart: unless-stopped

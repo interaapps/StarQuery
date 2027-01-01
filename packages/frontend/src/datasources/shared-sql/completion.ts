@@ -5,6 +5,7 @@ import type { DataSourceRecord } from '@/types/workspace'
 import { getDefaultSqlSchemaName } from '@/datasources/shared-sql/dialect'
 
 export type SQLCompletionCatalog = {
+  tables: SQLTableDetails[]
   schema?: SQLNamespace
   defaultSchema?: string
   defaultTable?: string
@@ -23,6 +24,7 @@ export function buildSqlCompletionCatalog(input: {
 }): SQLCompletionCatalog {
   if (!input.tables.length) {
     return {
+      tables: input.tables,
       defaultSchema: getDefaultSqlSchemaName(input.source),
       defaultTable: input.defaultTable,
     }
@@ -34,6 +36,7 @@ export function buildSqlCompletionCatalog(input: {
   )
 
   return {
+    tables: input.tables,
     schema: {
       [defaultSchema]: tableNamespace,
     },
@@ -43,6 +46,7 @@ export function buildSqlCompletionCatalog(input: {
 }
 
 export async function loadSqlCompletionCatalog(input: {
+  signal?: AbortSignal
   client: AxiosInstance
   projectId: string
   sourceId: string
@@ -50,7 +54,9 @@ export async function loadSqlCompletionCatalog(input: {
   defaultTable?: string
 }): Promise<SQLCompletionCatalog> {
   const tables = (
-    await input.client.get(`/api/projects/${input.projectId}/sources/${input.sourceId}/tables`)
+    await input.client.get(`/api/projects/${input.projectId}/sources/${input.sourceId}/tables`, {
+      signal: input.signal,
+    })
   ).data as Array<{ name: string }>
 
   if (!tables.length) {
@@ -61,13 +67,29 @@ export async function loadSqlCompletionCatalog(input: {
     })
   }
 
-  const details = await Promise.all(
-    tables.map(async (table) =>
-      (
-        await input.client.get(`/api/projects/${input.projectId}/sources/${input.sourceId}/tables/${table.name}`)
-      ).data as SQLTableDetails,
-    ),
-  )
+  // Keep the entire table namespace, even when individual column lookups fail.
+  const details: SQLTableDetails[] = tables.map(({ name }) => ({
+    name,
+    columns: [],
+    primaryKeys: [],
+  }))
+  let next = 0
+  async function worker() {
+    while (next < details.length && !input.signal?.aborted) {
+      const index = next++
+      const table = details[index]
+      try {
+        const response = await input.client.get<SQLTableDetails>(
+          `/api/projects/${input.projectId}/sources/${input.sourceId}/tables/${encodeURIComponent(table.name)}`,
+          { signal: input.signal },
+        )
+        details[index] = response.data
+      } catch {
+        /* Leave table-only completions available. */
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker))
 
   return buildSqlCompletionCatalog({
     source: input.source,

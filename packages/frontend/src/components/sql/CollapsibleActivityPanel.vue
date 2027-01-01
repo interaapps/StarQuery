@@ -28,7 +28,7 @@ withDefaults(
 </script>
 
 <template>
-  <div v-if="entries.length">
+  <div v-if="entries.length" class="activity-panel">
     <div v-if="expanded" :class="expandedClass" :style="expandedStyle">
       <SQLActivityPanel
         :entries="entries"
@@ -40,6 +40,7 @@ withDefaults(
         <template #actions>
           <Button
             icon="ti ti-minus"
+            aria-label="Collapse logs"
             size="small"
             text
             severity="secondary"
@@ -53,6 +54,7 @@ withDefaults(
       <SectionLabel :text="title" class="opacity-60" />
       <Button
         icon="ti ti-plus"
+        aria-label="Expand logs"
         size="small"
         text
         severity="secondary"

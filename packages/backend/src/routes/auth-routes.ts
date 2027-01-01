@@ -2,6 +2,7 @@ import type { Express, Response } from 'express'
 import { URL } from 'node:url'
 import type { AppContext } from '../app-context.ts'
 import { getOpenIdConfiguration, client as openIdClient } from '../auth/openid.ts'
+import { resolveOpenIdUser } from '../auth/openid-user.ts'
 import { createPasswordHash, verifyPasswordHash } from '../auth/passwords.ts'
 import { clearRateLimit, consumeRateLimit } from '../auth/rate-limit.ts'
 import type { AuthenticatedRequest } from '../auth/request.ts'
@@ -117,14 +118,18 @@ export function registerAuthRoutes(app: Express, context: AppContext) {
       return
     }
 
-    const { email, name, password, storage } = req.body as {
+    const { email, name, password, storage } = (req.body ?? {}) as {
       email?: string
       name?: string
       password?: string
       storage?: 'local' | 'session'
     }
 
-    if (!email?.trim() || !name?.trim() || !password || password.length < 8) {
+    if (
+      typeof email !== 'string' || !email.trim() || email.trim().length > 255 ||
+      typeof name !== 'string' || !name.trim() || name.trim().length > 255 ||
+      typeof password !== 'string' || password.length < 8
+    ) {
       res.status(400).json({ error: 'email, name, and a password with at least 8 characters are required' })
       return
     }
@@ -170,10 +175,15 @@ export function registerAuthRoutes(app: Express, context: AppContext) {
       return
     }
 
-    const { email, password, storage } = req.body as {
+    const { email, password, storage } = (req.body ?? {}) as {
       email?: string
       password?: string
       storage?: 'local' | 'session'
+    }
+
+    if (typeof email !== 'string' || !email.trim() || email.trim().length > 255 || typeof password !== 'string') {
+      res.status(400).json({ error: 'Email and password are required' })
+      return
     }
 
     const authReq = req as AuthenticatedRequest
@@ -181,7 +191,7 @@ export function registerAuthRoutes(app: Express, context: AppContext) {
       return
     }
 
-    const user = email?.trim() ? await context.metaStore.getUserByEmail(email.trim().toLowerCase()) : null
+    const user = await context.metaStore.getUserByEmail(email.trim().toLowerCase())
     if (!user || !user.passwordHash || !user.passwordSalt || user.disabled) {
       res.status(401).json({ error: 'Invalid credentials' })
       return
@@ -318,44 +328,9 @@ export function registerAuthRoutes(app: Express, context: AppContext) {
 
     await context.metaStore.deleteOidcState(oidcState.state)
 
-    const claims = tokens.claims()
-    const email = typeof claims?.email === 'string' ? claims.email : null
-    const subject = typeof claims?.sub === 'string' ? claims.sub : null
-    const name =
-      typeof claims?.name === 'string'
-        ? claims.name
-        : typeof claims?.preferred_username === 'string'
-          ? claims.preferred_username
-          : email ?? 'OpenID User'
-
-    if (!email || !subject) {
-      res.status(400).send('OpenID response is missing email or subject')
-      return
-    }
-
-    let user = await context.metaStore.getUserByExternalSubject('openid', subject)
+    const user = await resolveOpenIdUser(context.metaStore, tokens.claims())
     if (!user) {
-      user = await context.metaStore.getUserByEmail(email)
-    }
-
-    if (!user) {
-      user = await context.metaStore.createUser({
-        email,
-        name,
-        authProvider: 'openid',
-        externalSubject: subject,
-        permissions: [],
-      })
-    } else if (!user.externalSubject || user.authProvider !== 'openid') {
-      user = await context.metaStore.updateUser(user.id, {
-        authProvider: 'openid',
-        externalSubject: subject,
-        name,
-      })
-    }
-
-    if (user.disabled) {
-      res.status(403).send('This account is disabled')
+      res.status(403).send('OpenID sign-in denied. Check the verified email and account link with your administrator.')
       return
     }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { generate, starter } from '../../../../types/initial-config.mts'
 import type { AdminSummary } from '@/types/admin'
+import example from './bootstrap.example.json?raw'
 defineProps<{ summary: AdminSummary['bootstrap'] }>()
 const labels = {
   users: 'Users',
@@ -9,7 +9,6 @@ const labels = {
   projects: 'Workspaces',
   dataSources: 'Datasources',
 } as const
-const example = generate(starter()).json
 const download = 'data:application/json;charset=utf-8,' + encodeURIComponent(example)
 </script>
 <template>

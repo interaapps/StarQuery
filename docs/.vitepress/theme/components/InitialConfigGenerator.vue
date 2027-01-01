@@ -8,7 +8,7 @@ import {
   starter,
   type Project,
   type Source,
-} from '../../../../packages/types/initial-config.mts'
+} from '../initial-config.mts'
 
 const setup = reactive(starter())
 let nextId = 4

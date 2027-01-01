@@ -1,0 +1,33 @@
+{
+  "projects": [
+    {
+      "name": "Analytics",
+      "slug": "analytics",
+      "dataSources": []
+    }
+  ],
+  "roles": [
+    {
+      "name": "Analyst",
+      "slug": "analyst",
+      "access": [
+        {
+          "project": "analytics",
+          "level": "read"
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "name": "Administrator",
+      "email": "admin@example.com",
+      "initialPassword": {
+        "$env": "ADMIN_PASSWORD"
+      },
+      "roles": [
+        "admin"
+      ]
+    }
+  ]
+}

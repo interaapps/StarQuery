@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { connection, drivers, generate, starter } from '../../../types/initial-config.mts'
+import { connection, drivers, generate, starter } from '../../../../docs/.vitepress/theme/initial-config.mts'
 import { listAvailableDataSourceDefinitions } from '../datasources/definitions.ts'
 import { createPasswordHash, verifyPasswordHash } from '../auth/passwords.ts'
 import {

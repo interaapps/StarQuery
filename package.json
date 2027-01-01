@@ -25,6 +25,7 @@
       "@esbuild-kit/core-utils>esbuild": "0.25.12"
     },
     "patchedDependencies": {
+      "electron-installer-redhat@3.4.0": "patches/electron-installer-redhat@3.4.0.patch",
       "minio@8.0.7": "patches/minio@8.0.7.patch"
     }
   },

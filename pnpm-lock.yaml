@@ -16,6 +16,9 @@ overrides:
   '@esbuild-kit/core-utils>esbuild': 0.25.12
 
 patchedDependencies:
+  electron-installer-redhat@3.4.0:
+    hash: 25a00035c94e0569dd46ae3824391b88b496d40fee5730ff73e3163177d51ea1
+    path: patches/electron-installer-redhat@3.4.0.patch
   minio@8.0.7:
     hash: b1853696ccca8a2fd6f0941eb574f271ab0286e05e7d7c2e94d2a08cbb1273ac
     path: patches/minio@8.0.7.patch
@@ -6940,7 +6943,7 @@ snapshots:
       '@electron-forge/maker-base': 7.11.2
       '@electron-forge/shared-types': 7.11.2
     optionalDependencies:
-      electron-installer-redhat: 3.4.0
+      electron-installer-redhat: 3.4.0(patch_hash=25a00035c94e0569dd46ae3824391b88b496d40fee5730ff73e3163177d51ea1)
     transitivePeerDependencies:
       - bluebird
       - supports-color
@@ -9542,7 +9545,7 @@ snapshots:
       - supports-color
     optional: true
 
-  electron-installer-redhat@3.4.0:
+  electron-installer-redhat@3.4.0(patch_hash=25a00035c94e0569dd46ae3824391b88b496d40fee5730ff73e3163177d51ea1):
     dependencies:
       '@malept/cross-spawn-promise': 1.1.1
       debug: 4.4.3(supports-color@5.5.0)

@@ -1,6 +1,8 @@
 const { FusesPlugin } = require('@electron-forge/plugin-fuses');
 const { AutoUnpackNativesPlugin } = require('@electron-forge/plugin-auto-unpack-natives');
 const { FuseV1Options, FuseVersion } = require('@electron/fuses');
+const { spawnSync } = require('node:child_process');
+const os = require('node:os');
 const path = require('node:path');
 const vendorRuntimeDependencies = require('./scripts/vendor-runtime-dependencies.cjs');
 
@@ -9,6 +11,20 @@ const pngIconPath = path.resolve(__dirname, 'images', 'icon.png');
 const icoIconPath = path.resolve(__dirname, 'images', 'icon.ico');
 const msixAssetsPath = path.resolve(__dirname, 'images', 'msix-assets');
 const isDarwin = process.platform === 'darwin';
+
+function getPackagerIcon() {
+  // Packager auto-detects a same-named .icon even with an explicit .icns path.
+  // Only include StarQuery.icon on macOS 26 (Darwin 25) and Xcode 26 or newer.
+  if (!isDarwin || Number.parseInt(os.release(), 10) < 25) {
+    return iconBasePath;
+  }
+
+  const { stdout } = spawnSync('xcodebuild', ['-version'], { encoding: 'utf8' });
+  const xcodeMajor = Number(stdout?.match(/^Xcode (\d+)/m)?.[1]);
+  return xcodeMajor >= 26
+    ? [iconBasePath, path.resolve(__dirname, 'images', 'StarQuery.icon')]
+    : iconBasePath;
+}
 
 function readBooleanEnv(name, fallback = false) {
   const value = process.env[name];
@@ -113,7 +129,7 @@ const macNotarizeConfig = buildMacNotarizeConfig();
 
 module.exports = {
   packagerConfig: {
-    icon: iconBasePath,
+    icon: getPackagerIcon(),
     asar: true,
     appBundleId: process.env.STARQUERY_MAC_BUNDLE_ID || 'com.interaapps.starquery',
     appCategoryType:

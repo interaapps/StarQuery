@@ -1,0 +1,8 @@
+diff --git a/resources/spec.ejs b/resources/spec.ejs
+--- a/resources/spec.ejs
++++ b/resources/spec.ejs
+@@ -25,3 +25,3 @@
+ %>%install
+ mkdir -p %{buildroot}/usr/
+-cp <%= process.platform === 'darwin' ? '-R' : '-r' %> usr/* %{buildroot}/usr/
++cp <%= process.platform === 'darwin' ? '-R' : '-r' %> "%{_topdir}/BUILD/usr/"* %{buildroot}/usr/

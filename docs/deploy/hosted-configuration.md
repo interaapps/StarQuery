@@ -52,4 +52,6 @@ Set `STARQUERY_CORS_ALLOWED_ORIGINS` to the browser frontend's exact origin when
 
 ## Before upgrading
 
+Follow the [Docker upgrade guide](/deploy/upgrading) for the commands that match your installation. Set `STARQUERY_UPDATE_CHECKS=false` to prevent the hosted backend from checking GitHub.
+
 Back up the active metastore. Check which roles need SQL console access, including for `SELECT`, raw filters and saved SQL. Verify `email_verified` for new OIDC links and review upload limits. After startup, test the reader and writer accounts separately and verify a saved query, interface or workflow against the expected datasource.

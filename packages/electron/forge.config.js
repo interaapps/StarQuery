@@ -81,6 +81,7 @@ function buildMacSignConfig() {
   const config = {
     hardenedRuntime: true,
     gatekeeperAssess: false,
+    continueOnError: false,
   };
 
   const identity = process.env.APPLE_SIGN_IDENTITY || process.env.CSC_NAME;

@@ -23,6 +23,8 @@ The Vite development server also accepts `STARQUERY_DEV_API_TARGET` as an option
 | `HOST` | `127.0.0.1` | Hosted servers can set an explicit network address after provisioning the first admin. Local mode accepts only `127.0.0.1`, `localhost` or `::1`. |
 | `PORT` | `3000` | HTTP port. |
 | `STARQUERY_SERVER_NAME` | `Hosted Server` or `Local Computer` | Display name returned by the backend. |
+| `STARQUERY_VERSION` | `dev` | Product version without the leading `v`, set by release builds. Supply it as a build argument for a checkout of an exact release. |
+| `STARQUERY_UPDATE_CHECKS` | `true` | Set to `false` to disable both automatic and manual [update checks](/deploy/upgrading#check-for-a-release). Only versioned hosted servers query GitHub, on administrator access. |
 | `STARQUERY_FRONTEND_DIST_PATH` | `<cwd>/../frontend/dist` | Directory of built frontend assets served by the backend. |
 | `STARQUERY_REQUEST_BODY_LIMIT` | `100mb` | Caps JSON bodies and object uploads. Auth JSON is also capped at 16 KiB. |
 | `STARQUERY_SQL_ADMIN` | `false` | Set to `true` to show PostgreSQL and MySQL administration under **Database tools** in the datasource context menu. |

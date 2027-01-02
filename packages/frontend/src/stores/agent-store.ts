@@ -27,6 +27,7 @@ import type {
   AgentEvent,
   AgentStatus,
   AgentTurn,
+  SetupAction,
   WorkspaceRequest,
   WorkspaceAnswer,
 } from '../../../types/agent.mts'
@@ -69,6 +70,24 @@ export const useAgentStore = defineStore('agent', () => {
   const providers = ref<import('../../../types/agent.mts').ProviderInfo[]>([])
   const provider = computed(() => prefs.value.provider)
   const status = ref<AgentStatus>()
+  const setupStep = ref<SetupAction>()
+  const installLog = ref('')
+  const installSeconds = ref(0)
+  watch(setupStep, (step, _, onCleanup) => {
+    installSeconds.value = 0
+    if (step !== 'install') return
+    const start = Date.now()
+    const timer = setInterval(() => {
+      installSeconds.value = Math.floor((Date.now() - start) / 1000)
+    }, 1000)
+    onCleanup(() => clearInterval(timer))
+  })
+  const setupAction = computed<SetupAction | undefined>(() => {
+    const choice = providers.value.find((p) => p.id === provider.value)
+    if (!choice?.setup || status.value?.signedIn) return undefined
+    if (!choice.detected && choice.setup.install) return 'install'
+    return status.value ? 'login' : undefined
+  })
   const tokens = ref(new Map<string, TokenUsage>())
   const tokenUsage = computed(() => tokens.value.get(chat.value.id))
   const connecting = ref(false)
@@ -382,33 +401,87 @@ export const useAgentStore = defineStore('agent', () => {
     }
     if (id) void connect()
   }
-  async function connect(pick: boolean | 'auto' = false) {
+  async function connect(pick: boolean | 'auto' = false, action?: SetupAction) {
     if (!bridge || connecting.value || anyRunning.value) return
     const version = ++generation
+    const id = provider.value
     grants.clear()
     connecting.value = true
     error.value = ''
     try {
-      const choices = await bridge.providers()
-      if (version !== generation) return
-      providers.value = choices
-      if (!provider.value) return
-      if (!choices.some((p) => p.id === provider.value))
-        throw new Error('Choose an available provider.')
-      const result = await bridge.connect(provider.value, pick)
-      if (!result || version !== generation) return
-      tokens.value.clear()
-      status.value = result
-      const choice = providers.value.find((p) => p.id === provider.value)
-      if (choice) choice.detected = true
+      // A regular reconnect never installs software or launches a login. After an
+      // explicit install, check for an existing login before opening the browser.
+      let step = action
+      while (version === generation) {
+        if (step) {
+          setupStep.value = step
+          if (step === 'install') installLog.value = ''
+          const completed = await bridge.setup(id, step, (text) => {
+            if (version === generation && setupStep.value === 'install') installLog.value = text
+          })
+          if (version !== generation) return
+          // A renderer hot reload can leave an older desktop process running
+          // that still completes setup but never sends preview events.
+          if (step === 'install' && !installLog.value)
+            installLog.value = completed ? 'Installer finished.' : 'Installation cancelled.'
+          setupStep.value = undefined
+          if (!completed) {
+            const choices = await bridge.providers()
+            if (version === generation) providers.value = choices
+            return
+          }
+        }
+        const choices = await bridge.providers()
+        if (version !== generation) return
+        providers.value = choices
+        if (!id) return
+        const choice = providers.value.find((p) => p.id === id)
+        if (!choice) throw new Error('Choose an available provider.')
+        if (!pick && !choice.detected && choice.setup?.install) {
+          status.value = undefined
+          await bridge.reset()
+          if (step)
+            throw new Error('CLI not found after setup. Choose its executable or reconnect.')
+          return
+        }
+        const result = await bridge.connect(id, pick)
+        if (!result || version !== generation) return
+        tokens.value.clear()
+        status.value = result
+        choice.detected = true
+        if (!step || result.signedIn) return
+        if (step === 'login') {
+          error.value =
+            'Sign-in could not be verified. Try the terminal instructions, then reconnect.'
+          return
+        }
+        step = 'login'
+      }
     } catch (e) {
+      // Auto-detect may just have cleared a stale saved path. An installer may
+      // have completed before returning an error. Recheck before offering setup.
+      if (version === generation && (pick || setupStep.value === 'install')) {
+        const choices = await bridge.providers().catch(() => undefined)
+        if (choices && version === generation) providers.value = choices
+      }
       if (version === generation) {
-        status.value = undefined
+        if (!setupStep.value) status.value = undefined
+        if (setupStep.value === 'install' && !installLog.value)
+          installLog.value = 'Installation failed.'
         error.value = reason(e)
       }
     } finally {
-      if (version === generation) connecting.value = false
+      if (version === generation) {
+        connecting.value = false
+        setupStep.value = undefined
+      }
     }
+  }
+  function setup() {
+    if (setupAction.value) void connect(false, setupAction.value)
+  }
+  function cancelSetup() {
+    if (setupStep.value) void bridge?.cancelSetup().catch(() => {})
   }
   function reset() {
     generation++
@@ -420,6 +493,8 @@ export const useAgentStore = defineStore('agent', () => {
     approvals.clear()
     if (bridge) void bridge.reset().catch(() => {})
     connecting.value = false
+    setupStep.value = undefined
+    installLog.value = ''
     status.value = undefined
   }
   onScopeDispose(() => {
@@ -696,6 +771,12 @@ export const useAgentStore = defineStore('agent', () => {
     changeProvider,
     provider,
     status,
+    setup,
+    setupStep,
+    installLog,
+    installSeconds,
+    setupAction,
+    cancelSetup,
     tokenUsage,
     connecting,
     loading,

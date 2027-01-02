@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { attachAgent } from './agent/desktop.mts';
+import { desktopUpdates } from './desktop-updates.mts';
 import started from 'electron-squirrel-startup';
 import { startBackendServer } from '../../backend/src/server.ts';
 
@@ -36,6 +37,7 @@ const getLocalMetaStorePath = () => path.join(app.getPath('userData'), 'backend'
 let localBackend = null;
 const desktopToken = randomBytes(32).toString('hex');
 let resetAgent;
+let attachUpdates;
 let isQuitting = false;
 
 const readDesktopConfig = () => {
@@ -127,6 +129,7 @@ const createWindow = async () => {
       : url.href.split('#')[0] === pathToFileURL(entry).href;
   };
   resetAgent = attachAgent(mainWindow, trusted);
+  attachUpdates(mainWindow, trusted, stopServices);
   // Only the app's own renderer can reach the unauthenticated local workspace.
   mainWindow.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = details.requestHeaders;
@@ -162,6 +165,8 @@ const createWindow = async () => {
 };
 
 app.whenReady().then(async () => {
+  if (started) return;
+  attachUpdates = desktopUpdates(__STARQUERY_RELEASE__);
   if (process.platform === 'darwin') {
     app.dock.setIcon(nativeImage.createFromPath(getMacAppIconPath()));
   }
@@ -207,27 +212,37 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', (event) => {
-  if (isQuitting) {
-    return;
-  }
-
+// quitAndInstall closes the renderer before before-quit. Drain the local
+// backend and agent first for both a requested restart and a regular quit.
+async function stopServices() {
   isQuitting = true;
   resetAgent?.();
+  try {
+    await localBackend?.close();
+  } catch (error) {
+    isQuitting = false;
+    throw error;
+  } finally {
+    localBackend = null;
+  }
+}
+
+app.on('before-quit', (event) => {
+  if (isQuitting) return;
   event.preventDefault();
 
-  Promise.resolve(localBackend?.close())
+  stopServices()
     .catch((error) => {
       console.error('Failed to stop local StarQuery backend', error);
     })
     .finally(() => {
-      localBackend = null;
+      isQuitting = true;
       app.quit();
     });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (!isQuitting && process.platform !== 'darwin') {
     app.quit();
   }
 });

@@ -6,6 +6,7 @@ Changes since [v0.1.0-alpha](https://github.com/interaapps/StarQuery/releases/ta
 
 ### Before upgrading
 
+- **Desktop** — Install the first release with update support manually if you run StarQuery 1.0.0 or earlier. Keep the same installation type. For servers, [back up the metastore](docs/deploy/upgrading.md#back-up-the-metastore) before replacing the container.
 - **SQL permissions** — Read access lets users browse tables and inspect columns, with up to 1,000 rows per page. The SQL console now requires datasource write access even for `SELECT`. The same applies to raw `WHERE` filters, custom SQL sort expressions and saving SQL. Review [role permissions](docs/reference/permissions.md) before upgrading.
 - **Local servers** — Local mode only accepts loopback addresses for `HOST`. If the frontend runs on a separate origin, add its exact origin to `STARQUERY_CORS_ALLOWED_ORIGINS`. The wildcard is available only in hosted mode.
 - **OpenID Connect** — Configure the provider to send the boolean claim `email_verified: true` for new accounts and email-based account linking. Existing subject links continue to work. See the [OIDC guide](docs/deploy/oidc.md).
@@ -38,6 +39,8 @@ Changes since [v0.1.0-alpha](https://github.com/interaapps/StarQuery/releases/ta
 - Build [multi-page interfaces](docs/guide/interfaces.md) with linked tables, filters, charts, forms and row actions. Save drafts, publish versions and assign viewers, editors or operators.
 - Connect on-demand [workflows](docs/guide/workflows.md) across datasources with inputs, variables, conditions, transformations and per-row actions. Linked buttons use the latest saved workflow.
 - Use the [desktop agent](docs/guide/mcp.md) with local or hosted projects. [Choose a provider](docs/guide/electron.md#connect-the-desktop-agent) from Codex, Claude Code, OpenCode and Antigravity. Review proposed actions, build charts and save conversations on the device. Each chat uses a private MCP endpoint.
+- StarQuery can now find Claude Code through Claude Desktop on macOS and Windows. On macOS, StarQuery resolves Codex symlinks before launch to prevent a sandbox error when starting a chat.
+- Install Codex, Claude Code or Antigravity from **Settings → Providers** or a new chat on macOS, Windows and Linux. Sign in through the browser and StarQuery reconnects automatically.
 
 ### Datasources and connections
 
@@ -49,6 +52,7 @@ Changes since [v0.1.0-alpha](https://github.com/interaapps/StarQuery/releases/ta
 
 ### Deployment and administration
 
+- Manage desktop updates in [Settings → Updates](docs/guide/electron.md#desktop-updates). Hosted administrators can check the server version and follow the [Docker upgrade guide](docs/deploy/upgrading.md).
 - Provision users, roles, API keys, projects and datasources from JSON at startup with `STARQUERY_BOOTSTRAP_CONFIG_PATH`. Startup applies changes in one transaction and retains omitted records.
 - Build a configuration with the [initial config generator](docs/deploy/initial-config.md) or start from the [example file](examples/bootstrap.json). A [Docker Compose override](docker-compose.bootstrap.yml) is included. Check the loaded configuration under **Administration → Bootstrap**.
 - Added SQLite and MySQL metadata migrations for saved SQL, interfaces and workflows. Saved SQL belongs to a datasource and account. Unauthenticated local sessions share one collection.

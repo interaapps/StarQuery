@@ -121,7 +121,7 @@ export class MetaStore {
   }
 
   private async runMigrations() {
-    await runMetaMigrations(this.getConnection())
+    await runMetaMigrations(this.getConnection(), this.config.mode === 'local' ? this.config.metaStore.sqlitePath : undefined)
   }
 
   admin() {

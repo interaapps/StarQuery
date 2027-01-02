@@ -6,6 +6,7 @@ import Message from 'primevue/message'
 import AdminApiKeyRevealDialog from '@/components/admin/AdminApiKeyRevealDialog.vue'
 import AdminApiKeysSection from '@/components/admin/AdminApiKeysSection.vue'
 import AdminBootstrapSection from '@/components/admin/AdminBootstrapSection.vue'
+import AdminUpdates from '@/components/admin/AdminUpdates.vue'
 import AdminRoleDialog from '@/components/admin/AdminRoleDialog.vue'
 import AdminRolesSection from '@/components/admin/AdminRolesSection.vue'
 import AdminUserDialog from '@/components/admin/AdminUserDialog.vue'
@@ -145,6 +146,7 @@ const current = computed(() => pages.value[section.value])
           />
         </div>
       </header>
+      <AdminUpdates v-if="ready && workspace.serverInfo?.mode === 'hosted'" />
       <Message v-if="error" severity="error"
         >{{ error }} <button class="underline" @click="refresh">Try again</button></Message
       >

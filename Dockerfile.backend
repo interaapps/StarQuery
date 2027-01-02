@@ -57,6 +57,8 @@ RUN mkdir -p /var/lib/starquery
 WORKDIR /app/packages/backend
 
 ENV NODE_ENV=production
+ARG STARQUERY_VERSION=dev
+ENV STARQUERY_VERSION=$STARQUERY_VERSION
 ENV HOST=0.0.0.0
 ENV PORT=8080
 ENV STARQUERY_MODE=hosted

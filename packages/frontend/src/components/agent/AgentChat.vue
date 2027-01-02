@@ -9,6 +9,7 @@ import { labelFor } from '@/services/agent-context'
 import { maxPrompt, type AgentAttachment } from '../../../../types/agent.mts'
 import AgentReply from './AgentReply.vue'
 import ProviderUsage from './ProviderUsage.vue'
+import ProviderSetup from './ProviderSetup.vue'
 import AgentComposerMenu from './AgentComposerMenu.vue'
 import SchemaPicker from './SchemaPicker.vue'
 
@@ -291,15 +292,27 @@ function onChart(m: ChatMessage, i: number, chart: AgentOutput) {
                 : 'Attach a schema, share SQL from an editor or right-click selected cells.'
             }}
           </p>
-          <div v-if="agent.connecting" class="flex gap-2 items-center text-xs opacity-70">
-            <i class="ti ti-loader-2 animate-spin" />Connecting to {{ providerName }}…
-          </div>
-          <div v-else-if="!ready" class="flex flex-col gap-3 items-start">
-            <p v-if="!agent.provider" class="text-xs opacity-70">
+          <div v-if="!ready" class="flex flex-col gap-3 items-start">
+            <ProviderSetup
+              v-if="agent.setupAction || agent.setupStep || agent.installLog"
+              :key="agent.provider"
+              compact
+            />
+            <div v-else-if="agent.connecting" class="flex gap-2 items-center text-xs opacity-70">
+              <i class="ti ti-loader-2 animate-spin" />Connecting to {{ providerName }}…
+            </div>
+            <p v-else-if="!agent.provider" class="text-xs opacity-70">
               To use chat, choose a local CLI in Settings → Providers. All providers are optional.
             </p>
             <p v-else-if="agent.status">{{ agent.status.loginHint }}</p>
-            <Button size="small" label="Configure provider" icon="ti ti-plug" @click="settings" />
+            <Button
+              v-if="!agent.connecting"
+              size="small"
+              :text="!!agent.setupAction"
+              label="Configure provider"
+              icon="ti ti-plug"
+              @click="settings"
+            />
           </div>
           <div v-else class="grid gap-1">
             <button

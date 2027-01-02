@@ -2,7 +2,7 @@ import { useStorage } from '@vueuse/core'
 import { ref } from 'vue'
 import type { AgentModel } from '../../../types/agent.mts'
 
-export type SettingsSection = 'general' | 'privacy' | 'providers' | 'agent' | 'access'
+export type SettingsSection = 'general' | 'privacy' | 'updates' | 'providers' | 'agent' | 'access'
 export const settingsSection = ref<SettingsSection>()
 export const agentPrefs = useStorage(
   'starquery.agent.preferences.v1',

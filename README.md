@@ -17,6 +17,8 @@ If you run the same query every morning, save it as a [virtual view](docs/guide/
 
 The optional [desktop agent](docs/guide/mcp.md) works with both local and hosted workspaces.
 
+Choose **Settings → Updates** to manage [desktop updates](docs/guide/electron.md#desktop-updates). Install the first update-capable version manually if upgrading from 1.0.0 or earlier.
+
 ## Self-host with Docker
 
 Use the [prebuilt image](docs/deploy/docker.md#run-the-published-image) or build the web app and API from the repository root.
@@ -28,6 +30,8 @@ docker compose -f docker-compose.hosted.yml up -d --build
 Open [localhost:8080](http://localhost:8080) and create the first admin account. In the **Default** workspace, choose **Add datasource**. For a database on the same Compose network, enter its service name as the host.
 
 Compose binds port 8080 to `127.0.0.1` by default. StarQuery stores accounts, connections and saved queries in a Docker volume. Review the [server settings](docs/deploy/hosted-configuration.md) and [permissions](docs/reference/permissions.md) before giving your team access.
+
+For existing installations, check **Administration** and follow the [Docker upgrade guide](docs/deploy/upgrading.md).
 
 <a id="full-development-stack"></a>
 

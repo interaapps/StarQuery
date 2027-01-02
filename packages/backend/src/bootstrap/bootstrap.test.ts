@@ -103,6 +103,8 @@ test('the example boots a usable instance and preserves password changes on rest
   assert.equal((await get('roles?filter=assigned')).records[0].members, 1)
   assert.equal((await get('api-keys')).total, 0)
   assert.equal((await get('summary')).bootstrap.users, 2)
+  assert.equal((await get('updates')).status, 'disabled')
+  assert.equal((await fetch(url + '/api/admin/updates')).status, 401)
   assert.equal((await get('options')).dataSources[0].config, undefined)
   assert.equal((await fetch(url + '/api/admin/users?size=101', { headers })).status, 400)
   assert.equal((await fetch(url + '/api/admin/users')).status, 401)
@@ -199,6 +201,7 @@ test('declared API keys are scoped to one datasource and rotate by owner and nam
   const headers = { authorization: 'Bearer ' + next.raw }
   assert.equal((await fetch(url + '/api/projects', { headers })).status, 200)
   assert.equal((await fetch(url + '/api/admin/summary', { headers })).status, 403)
+  assert.equal((await fetch(url + '/api/admin/updates?refresh=true', { headers })).status, 403)
   const keys = await metaStore.admin().apiKeys({ q: 'bot', page: 1, size: 20, filter: 'active' })
   assert.equal(keys.records[0].token.tokenPrefix, next.prefix)
 })

@@ -87,6 +87,7 @@ Before opening public access, complete onboarding and set the [external origin](
 - [Connect your first datasource](/guide/getting-started#connect-your-first-datasource) and [assign workspace access](/reference/permissions#assign-workspace-access).
 - [Set up OpenID Connect](/deploy/oidc) for team sign-in.
 - [Configure the hosted server](/deploy/hosted-configuration) or look up [environment variables](/reference/configuration).
+- [Upgrade an existing installation](/deploy/upgrading) and verify your metastore.
 
 </div>
 </section>

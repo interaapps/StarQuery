@@ -11,6 +11,7 @@ import { createRawAuthToken } from '../auth/tokens.ts'
 import type { UserWithRolesRecord } from '../meta/types.ts'
 import { toSlug } from '../meta/utils.ts'
 import { sanitizeDataSourceRecord } from '../datasources/shared/secrets.ts'
+import { createUpdateCheck } from '../services/updates.ts'
 
 const pageQuery = z.object({
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
@@ -22,6 +23,13 @@ const pageQuery = z.object({
 
 export function registerAdminRoutes(app: Express, context: AppContext) {
   const { metaStore } = context
+  const updates = createUpdateCheck(context.config)
+  app.get('/api/admin/updates', async (req, res) => {
+    if (context.config.mode !== 'hosted') return res.sendStatus(404)
+    if (!requireAdminAccess(req as AuthenticatedRequest, res)) return
+    res.set('Cache-Control', 'no-store').json(await updates(req.query.refresh === 'true'))
+  })
+
   async function adminRemains(res: Response, afterChange: (user: UserWithRolesRecord) => UserWithRolesRecord | null) {
     if (!context.config.auth.enabled) return true
     const remains = await metaStore.admin().someUser((user) => {

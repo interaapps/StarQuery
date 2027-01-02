@@ -10,9 +10,12 @@ import { useTabsStore } from '@/stores/tabs-store'
 import { useAgentStore } from '@/stores/agent-store'
 import { agentPrefs as ai, settingsSection as section } from '@/services/agent-settings'
 import ModelPicker from '@/components/agent/ModelPicker.vue'
+import DesktopUpdates from '@/components/workspace/DesktopUpdates.vue'
+import ProviderSetup from '@/components/agent/ProviderSetup.vue'
 
 const tabs = useTabsStore(),
   agent = useAgentStore()
+const hasUpdates = !!window.starqueryDesktop?.updates
 const pages = [
   {
     id: 'general',
@@ -28,6 +31,12 @@ const pages = [
     description: 'Manage saved queries and sensitive data.',
   },
   {
+    id: 'updates',
+    icon: 'cloud-download',
+    title: 'Updates',
+    description: 'Manage StarQuery Desktop updates on this computer.',
+  },
+  {
     id: 'agent',
     group: 'AI & agents',
     icon: 'sparkles',
@@ -38,7 +47,7 @@ const pages = [
     id: 'providers',
     icon: 'plug',
     title: 'Providers',
-    description: 'Connect StarQuery to your locally installed tools.',
+    description: 'Set up a local CLI and sign in to use the desktop agent.',
   },
   {
     id: 'access',
@@ -59,14 +68,9 @@ watch(
   },
 )
 const active = computed(() => agent.providers.find((p) => p.id === agent.provider))
-const login: Record<string, string> = {
-  codex: 'codex login',
-  claude: 'claude auth login',
-  opencode: 'opencode auth login',
-  antigravity: 'agy login',
-}
 </script>
 <template>
+  <DesktopUpdates v-if="hasUpdates && !section" />
   <Button
     v-tooltip.right="'App settings'"
     aria-label="App settings"
@@ -100,7 +104,13 @@ const login: Record<string, string> = {
           <div class="ml-auto w-full max-w-[252px] px-4 pb-8">
             <div class="settings-title px-3 font-semibold text-lg mb-8">Settings</div>
             <template v-for="p in pages" :key="p.id">
-              <template v-if="agent.available || p.id === 'general' || p.id === 'privacy'">
+              <template
+                v-if="
+                  p.id === 'updates'
+                    ? hasUpdates
+                    : agent.available || p.id === 'general' || p.id === 'privacy'
+                "
+              >
                 <h3
                   v-if="'group' in p"
                   class="px-3 mt-6 mb-2 uppercase tracking-widest font-semibold opacity-50 text-[10px]"
@@ -136,6 +146,7 @@ const login: Record<string, string> = {
             <div class="content max-w-[780px] pb-16">
               <h1 class="font-semibold text-2xl tracking-tight mb-1">{{ current?.title }}</h1>
               <p class="mb-9">{{ current?.description }}</p>
+              <DesktopUpdates v-if="section === 'updates' && hasUpdates" settings />
               <template v-if="section === 'general'">
                 <h2>Data grid</h2>
                 <label
@@ -239,7 +250,7 @@ const login: Record<string, string> = {
                       <span class="mono text-[11px] opacity-60">{{ p.executable }}</span></span
                     >
                     <span class="text-[11px] opacity-65">{{
-                      p.detected ? 'Detected' : 'Not found'
+                      p.detected ? 'Detected' : p.setup?.install ? 'Not installed' : 'Not found'
                     }}</span>
                   </button>
                 </div>
@@ -257,11 +268,13 @@ const login: Record<string, string> = {
                         class="size-2 rounded-full"
                         :class="agent.status?.signedIn ? 'bg-emerald-500' : 'bg-neutral-500'"
                       />{{
-                        agent.connecting
-                          ? 'Connecting…'
-                          : agent.status?.signedIn
-                            ? 'Connected'
-                            : 'Not connected'
+                        agent.setupStep
+                          ? 'Setting up…'
+                          : agent.connecting
+                            ? 'Connecting…'
+                            : agent.status?.signedIn
+                              ? 'Connected'
+                              : 'Not connected'
                       }}</span
                     >
                   </div>
@@ -270,16 +283,20 @@ const login: Record<string, string> = {
                     {{ agent.status.models.length === 1 ? 'model' : 'models' }}
                   </p>
                   <p class="mono break-all text-xs select-text mt-2">{{ agent.status?.path }}</p>
+                  <ProviderSetup
+                    v-if="agent.setupAction || agent.setupStep || agent.installLog"
+                    :key="agent.provider"
+                    class="mt-3"
+                  />
                   <p
-                    v-if="!agent.status && !agent.connecting && login[agent.provider]"
+                    v-else-if="!agent.status && !agent.connecting && agent.provider === 'opencode'"
                     class="mt-3"
                   >
-                    Sign in locally with
-                    <code class="mono select-text">{{ login[agent.provider] }}</code
-                    >, then reconnect.
+                    Sign in locally with <code class="mono select-text">opencode auth login</code>,
+                    then reconnect.
                   </p>
                   <p
-                    v-if="
+                    v-else-if="
                       agent.status?.loginHint &&
                       (!agent.status.signedIn || agent.provider === 'opencode')
                     "
@@ -290,11 +307,12 @@ const login: Record<string, string> = {
                   <p v-if="agent.provider === 'antigravity'" class="mt-2">
                     Use the Antigravity CLI (agy) with headless mode.
                   </p>
-                  <div class="mt-5 flex flex-wrap gap-2">
+                  <div v-if="!agent.setupStep" class="mt-5 flex flex-wrap gap-2">
                     <Button
                       size="small"
                       label="Reconnect"
                       icon="ti ti-refresh"
+                      :severity="agent.setupAction ? 'secondary' : undefined"
                       :loading="agent.connecting"
                       :disabled="agent.anyRunning"
                       @click="agent.connect()"

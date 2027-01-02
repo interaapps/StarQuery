@@ -153,9 +153,18 @@ export type AgentStatus = {
   limits?: UsageLimit[]
 }
 
-export type ProviderInfo = { id: string; name: string; executable: string; detected: boolean }
+export type SetupAction = 'install' | 'login'
+export type ProviderInfo = {
+  id: string
+  name: string
+  executable: string
+  detected: boolean
+  setup?: { install?: string; login: string; installPreview?: boolean }
+}
 export type AgentBridge = {
   providers(): Promise<ProviderInfo[]>
+  setup(provider: string, action: SetupAction, preview?: (text: string) => void): Promise<boolean>
+  cancelSetup(): Promise<void>
   modelOptions(id: string): Promise<AgentModel | undefined>
   connect(provider: string, choosePath?: boolean | 'auto'): Promise<AgentStatus | null>
   send(turn: AgentTurn): Promise<void>

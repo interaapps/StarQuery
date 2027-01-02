@@ -1,6 +1,17 @@
 import { spawn, execFile } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -10,39 +21,116 @@ export function executableName(name: string) {
   return process.platform === 'win32' ? name + '.exe' : name
 }
 export function clientPaths(name: string) {
+  const local = process.platform === 'win32' && process.env.LOCALAPPDATA
   return [
     ...(process.env.PATH ?? '').split(delimiter),
+    ...(name === 'codex' && process.env.CODEX_INSTALL_DIR ? [process.env.CODEX_INSTALL_DIR] : []),
     join(homedir(), '.local', 'bin'),
     join(homedir(), '.' + name, 'bin'),
+    ...(local && name === 'codex' ? [join(local, 'Programs', 'OpenAI', 'Codex', 'bin')] : []),
+    ...(local && name === 'agy' ? [join(local, 'agy', 'bin')] : []),
     '/opt/homebrew/bin',
     '/usr/local/bin',
-    ...(name === 'codex'
-      ? [
-          '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS',
-          '/Applications/Codex.app/Contents/Resources',
-        ]
+    ...(name === 'codex' && process.platform === 'darwin'
+      ? ['/Applications', join(homedir(), 'Applications')].flatMap((apps) => [
+          join(apps, 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS'),
+          join(apps, 'Codex.app/Contents/Resources'),
+        ])
       : []),
   ].filter(isAbsolute)
 }
-export async function findExecutable(name: string, label: string, custom?: string) {
+
+async function directories(root: string, pattern: RegExp) {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  return entries
+    .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+}
+
+// Desktop keeps multiple downloaded versions, sometimes with a build hash
+// between the version and the app bundle. Never search the VM or chat folders.
+async function* claudeDesktopPaths(root: string) {
+  const mac = process.platform === 'darwin'
+  const binary = mac ? 'claude.app/Contents/MacOS/claude' : 'claude.exe'
+  for (const version of await directories(root, /^\d+\.\d+\.\d+$/)) {
+    const dir = join(root, version)
+    yield join(dir, binary)
+    if (mac) yield join(dir, 'claude')
+    for (const build of await directories(dir, /^[a-f0-9]+$/i)) yield join(dir, build, binary)
+  }
+}
+
+async function* candidates(name: string, preferred?: string) {
+  if (preferred) {
+    yield preferred
+    return
+  }
+  for (const dir of new Set(clientPaths(name))) yield join(dir, executableName(name))
+  if (name !== 'claude') return
+  const base =
+    process.platform === 'darwin'
+      ? join(homedir(), 'Library', 'Application Support')
+      : process.platform === 'win32'
+        ? process.env.APPDATA
+        : undefined
+  if (base && isAbsolute(base)) yield* claudeDesktopPaths(join(base, 'Claude', 'claude-code'))
+}
+
+export async function selectExecutable<T>(
+  name: string,
+  label: string,
+  custom: string | undefined,
+  check: (path: string) => Promise<T>,
+): Promise<T> {
   const preferred = custom || process.env['STARQUERY_' + name.toUpperCase() + '_PATH']
-  for (const path of preferred
-    ? [preferred]
-    : clientPaths(name).map((dir) => join(dir, executableName(name)))) {
+  // The macOS Codex sandbox re-execs argv[0]. A symlink such as
+  // ~/.local/bin/codex can be blocked even when its target is allowed.
+  const resolveCodex = name === 'codex' && process.platform === 'darwin'
+  let failure: unknown
+  const seen = new Set<string>()
+  for await (const path of candidates(name, preferred)) {
     if (!isAbsolute(path)) continue
+    let target: string
     try {
       await access(path, constants.X_OK)
-      if ((await stat(path)).isFile()) return path
+      if (!(await stat(path)).isFile()) continue
+      target = resolveCodex || name === 'claude' ? await realpath(path) : path
     } catch {
-      /* Try the next location. */
+      continue
+    }
+    if (seen.has(target)) continue
+    seen.add(target)
+    try {
+      return await check(resolveCodex ? target : path)
+    } catch (error) {
+      if (name !== 'claude' || preferred) throw error
+      failure ??= error
     }
   }
+  if (failure) throw failure
   throw new Error(
     label +
       ' CLI not found. Choose its executable, install ' +
       name +
       ' or select another provider.',
   )
+}
+
+export function findExecutable(name: string, label: string, custom?: string) {
+  return selectExecutable(name, label, custom, async (path) => path)
+}
+
+// Windows may refuse file symlinks without Developer Mode. On a shared volume
+// a hard link also lets the CLI read its own login without copying credentials.
+export async function linkLoginFile(source: string, destination: string) {
+  try {
+    await symlink(source, destination, 'file')
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM')
+      throw error
+    await link(source, destination)
+  }
 }
 
 export async function privateProfile(name: string, path: string) {
@@ -97,7 +185,7 @@ export async function privateProfile(name: string, path: string) {
       return
     const dest = join(home, file)
     await mkdir(dirname(dest), { recursive: true })
-    await symlink(from, dest, 'file')
+    await linkLoginFile(from, dest)
   }
   function probe(args: string[]) {
     return new Promise<{ ok: boolean; stdout: string }>((resolve, reject) => {

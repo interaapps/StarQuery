@@ -63,6 +63,7 @@ export default defineConfig({
           items: [
             { text: 'Hosted', link: '/deploy/hosted' },
             { text: 'Docker', link: '/deploy/docker' },
+            { text: 'Upgrade StarQuery', link: '/deploy/upgrading' },
             { text: 'Initial config generator', link: '/deploy/initial-config' },
             { text: 'OpenID Connect (OIDC)', link: '/deploy/oidc' },
             { text: 'Hosted Configuration', link: '/deploy/hosted-configuration' },

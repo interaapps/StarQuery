@@ -57,6 +57,18 @@ Run `pnpm test` at the repository root for the backend, frontend and desktop sui
 
 Run `pnpm audit` to check the full workspace. CI blocks high and critical findings. Keep the patch in `patches/` with the lockfile. It adapts the MinIO client's imports to the newer query string and JSON stream libraries. After changing packaging dependencies, build the desktop app and verify its bundled database drivers.
 
+### Publish an update
+
+Push a new tag such as `v1.0.1` or `v1.1.0-beta.1` on a verified commit. Use a higher version for corrections. Tag builds accept three numeric components and optional `-alpha`, `-beta` or `-rc` with an optional numeric suffix such as `.2`. Manual workflow runs do not announce updates.
+
+The two GitHub Actions workflows publish independently. They need permission to write repository contents and create and fast-forward the `updates` branch. The first release creates it automatically. Clients read `desktop.json` or `docker.json` on that public branch via `raw.githubusercontent.com`. Keep write access as restricted as for release tags. No Pages deployment is required.
+
+- The desktop workflow stamps the package version, checks the Developer ID signature and stapled ticket in each macOS ZIP, then collects all platforms before publishing. See [signing settings](/guide/electron#signing-and-store-work). macOS uses the architecture-specific JSON response in that release. Squirrel uses its `RELEASES` file and full NuGet package. The current workflow does not require a Windows certificate.
+- For a desktop release that needs manual intervention, set the repository variable `STARQUERY_MANUAL_UPDATE_TAG` to the exact tag before pushing. The feed keeps this migration boundary for later releases. Older clients must upgrade manually across it.
+- The Docker workflow verifies both architectures of the published images in GHCR and, when credentials are present, Docker Hub. Only stable versions advance `latest`. Confirm that public GHCR packages are readable anonymously.
+
+Verify a preview upgrade between two consecutive packaged builds on each platform before promoting a new update path to stable. Check **Settings → Updates**, defer the restart, verify a saved workspace after reopening, then test a clean install. For Docker, rehearse the [upgrade and restore procedure](/deploy/upgrading) on disposable data.
+
 ## Useful Commands
 
 | Package | Commands from the repository root |

@@ -4,6 +4,8 @@ export type AppMode = 'local' | 'hosted'
 export type MetaStoreDriver = 'sqlite' | 'mysql'
 
 export type AppConfig = {
+  releaseVersion?: string
+  updateChecks?: boolean
   sqlAdmin?: boolean
   port: number
   host: string
@@ -85,6 +87,8 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const seedAdminPassword = env.STARQUERY_SEED_ADMIN_PASSWORD?.trim()
 
   return {
+    releaseVersion: env.STARQUERY_VERSION,
+    updateChecks: !['false', '0', 'off', 'no'].includes(env.STARQUERY_UPDATE_CHECKS?.trim().toLowerCase() ?? ''),
     sqlAdmin: env.STARQUERY_SQL_ADMIN === 'true',
     port: Number(env.PORT ?? '3000'),
     host: env.HOST ?? '127.0.0.1',

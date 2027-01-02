@@ -75,6 +75,9 @@ function externalizeNativeModulesPlugin() {
 }
 
 export default defineConfig({
+  define: {
+    __STARQUERY_RELEASE__: JSON.stringify(process.env.STARQUERY_RELEASE_VERSION || ''),
+  },
   build: {
     rollupOptions: {
       external(id) {

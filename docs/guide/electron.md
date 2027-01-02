@@ -8,11 +8,29 @@ Choose **Local computer** to work without signing in. The built-in backend runs 
 
 To work on a team project, choose **Add server**, enter its StarQuery URL and sign in. Switching servers changes the available workspaces, drivers and permissions. You can use the agent with either server.
 
+## Desktop updates
+
+If you are on 1.0.0 or earlier, install the first release with update support manually from [GitHub Releases](https://github.com/interaapps/StarQuery/releases). Keep the same installation type. An update replaces the app and its local backend. A [hosted server](/deploy/upgrading) has its own upgrade schedule.
+
+In **Settings → Updates**, choose a release channel and how to receive releases. Stable includes final releases. Preview also includes alpha, beta and release candidates. Preview builds initially follow Preview. Returning to Stable waits for a newer stable version.
+
+- **Download automatically** checks shortly after launch and every six hours on macOS and Windows Squirrel installations. Choose **Restart now** when ready or **Later** to finish your work. A downloaded update takes effect on the next launch.
+- **Notify only** checks the version on GitHub. Start the download yourself or follow the release link. Use your original package source for Linux and MSIX, including Microsoft Store installations.
+- **Off** disables future version checks. It leaves any update already downloaded in place.
+
+Save changes, finish running requests and close open transactions before restarting. When a release requires manual steps, review the release notes and download it manually. Before migrating an existing local SQLite metastore, StarQuery saves a consistent copy in a new `backend/pre-upgrade-*/starquery-meta.sqlite` directory under the app's user data. Protect these copies like your connection credentials. If the backup fails, StarQuery stops the migration.
+
 ## Connect the desktop agent
 
 The agent is optional. New installations start with **No provider**. You can use the database tools, interfaces and workflows without installing any AI software.
 
-To enable chat, install one CLI and sign in from a terminal. In **Settings → Providers**, select the provider and check its status. **Detected** means StarQuery found the executable. Only the selected CLI starts.
+To enable chat, select a provider in **Settings → Providers**. **Detected** means StarQuery found the executable. Only the selected provider starts. For Codex and Claude Code, StarQuery can also use a CLI installed by a desktop app.
+
+For Codex, Claude Code and Antigravity, choose **Install & sign in** if the CLI is missing. Review the installer URL and confirm. StarQuery runs the provider's installer under your user account. It may update your PATH. StarQuery checks for an existing login before opening the browser. If you already have the CLI, choose **Sign in**. Complete the provider's sign-in page and StarQuery reconnects automatically.
+
+Choose **Show terminal** to follow installer output and errors in the settings or a new chat. Scroll up to pause automatic scrolling. **Hide terminal** leaves the installer running. StarQuery keeps recent output in memory until you switch providers or reset the session. The preview excludes the sign-in process.
+
+**Cancel** stops the current step. A completed installation stays on your computer. If the browser does not open, expand **Terminal instructions** in **Settings → Providers** for your system's commands. On Windows use PowerShell. See the installation guides for [Codex](https://learn.chatgpt.com/docs/config-file/environment-variables), [Claude Code](https://code.claude.com/docs/en/setup) and [Antigravity](https://antigravity.google/docs/getting-started/?tab=cli).
 
 | Provider | Executable | Sign in | Optional path override |
 | --- | --- | --- | --- |
@@ -21,14 +39,14 @@ To enable chat, install one CLI and sign in from a terminal. In **Settings → P
 | [OpenCode](https://opencode.ai/docs/acp/) | `opencode` | `opencode auth login` if required by the model | `STARQUERY_OPENCODE_PATH` |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy` | `agy login` | `STARQUERY_AGY_PATH` |
 
-If detection fails, use **Choose executable** to select a trusted binary or set the corresponding environment variable to its absolute path before launching StarQuery. **Auto-detect** clears the saved path. After signing in, click **Reconnect**.
+If detection fails, use **Choose executable** to select a trusted binary. You can also set the corresponding environment variable to its absolute path before launching StarQuery. A saved path takes priority over an environment variable. Either one disables fallback and the installation offer. **Auto-detect** clears the saved path. After signing in manually, click **Reconnect**.
 
-- Codex needs a file-based login in `$CODEX_HOME/auth.json` or `~/.codex/auth.json`. A keychain-only login or an environment variable alone does not provide that file.
-- Claude Code uses your local CLI login and offers model aliases such as Sonnet, Opus and Haiku.
+- On macOS, StarQuery also checks ChatGPT and Codex in `/Applications` and `~/Applications`. It resolves symbolic links before launching Codex so the sandbox can start its helper. Codex needs a file-based login in `$CODEX_HOME/auth.json` or `~/.codex/auth.json`. A keychain-only login or an environment variable alone does not provide that file.
+- If the standalone Claude Code CLI is missing or fails to start, StarQuery checks the versions installed by Claude Desktop on macOS and Windows, newest first. StarQuery uses the CLI login. If it asks you to sign in and `claude` is unavailable in your terminal, run the executable shown in **Settings → Providers** with `auth login`. Quote the full path if it contains spaces. Claude Code offers model aliases such as Sonnet, Opus and Haiku.
 - OpenCode needs ACP with HTTP MCP support. Model and reasoning options come from the connected session. A successful connection does not guarantee access to every model.
 - Antigravity needs the [headless CLI](https://antigravity.google/docs/cli/headless/). Select the CLI default if the model list is unavailable.
 
-On Windows, choose the corresponding `.exe` file. Profiles that link to a local login file require permission to create symbolic links.
+On Windows, choose the corresponding `.exe` file. When Windows blocks symbolic links to the CLI login, StarQuery tries a hard link on the same volume. If the profile and login are on different drives, you may need permission to create symbolic links.
 
 Review [agent permissions and chat storage](/guide/mcp) before sharing data. Select **No provider** at any time between requests to disconnect and disable the agent. Saved chats stay on your device.
 

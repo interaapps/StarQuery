@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url'
+import { mkdtemp } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { migrate as migrateMySql } from 'drizzle-orm/mysql2/migrator'
 import { migrate as migrateSqliteProxy } from 'drizzle-orm/sqlite-proxy/migrator'
 import type { MetaDatabaseConnection } from './connection.ts'
@@ -56,7 +58,7 @@ async function hasDrizzleMigrationEntries(connection: MetaDatabaseConnection) {
   return (await countRows(connection, DRIZZLE_MIGRATIONS_TABLE)) > 0
 }
 
-async function applyDrizzleMigrations(connection: MetaDatabaseConnection) {
+async function applyDrizzleMigrations(connection: MetaDatabaseConnection, backupSource?: string) {
   const config = { migrationsFolder: getMigrationsFolder(connection) }
 
   if (connection.driver === 'mysql') {
@@ -67,6 +69,12 @@ async function applyDrizzleMigrations(connection: MetaDatabaseConnection) {
   await migrateSqliteProxy(
     connection.db,
     async (queries) => {
+      // Only an existing local workspace with pending migrations needs a copy.
+      // VACUUM INTO includes committed WAL data. A failed backup must abort startup.
+      if (queries.length && backupSource && backupSource !== ':memory:') {
+        const directory = await mkdtemp(join(dirname(backupSource), 'pre-upgrade-'))
+        await connection.execute('VACUUM INTO ?', [join(directory, 'starquery-meta.sqlite')])
+      }
       for (const query of queries) {
         const statement = query.trim()
         if (!statement) {
@@ -80,9 +88,9 @@ async function applyDrizzleMigrations(connection: MetaDatabaseConnection) {
   )
 }
 
-export async function runMetaMigrations(connection: MetaDatabaseConnection) {
+export async function runMetaMigrations(connection: MetaDatabaseConnection, backupSource?: string) {
   if (await hasDrizzleMigrationEntries(connection)) {
-    await applyDrizzleMigrations(connection)
+    await applyDrizzleMigrations(connection, backupSource)
     return
   }
 

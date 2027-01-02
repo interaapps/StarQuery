@@ -5,8 +5,8 @@ import {
   checkSelection,
   cliModel,
   executableName,
-  findExecutable,
   privateProfile,
+  selectExecutable,
   streamCli,
   type Profile,
 } from './cli.mts'
@@ -41,7 +41,8 @@ async function configureClaude(profile: Profile, mcp: McpConnection) {
   return {
     version: 'Claude Code ' + version,
     signedIn,
-    loginHint: 'Sign in with claude auth login, then reconnect.',
+    loginHint:
+      'Sign in with claude auth login, then reconnect. If claude is not on PATH, use the executable path in Settings → Providers.',
     models: [
       cliModel('default', 'Claude default', efforts),
       cliModel('sonnet', 'Sonnet', efforts.slice(0, 3)),
@@ -145,10 +146,13 @@ function provider(
     name,
     executable: executableName(binary),
     async connect(mcp, custom): Promise<ProviderSession> {
-      const path = await findExecutable(binary, name, custom)
-      const profile = await privateProfile(binary, path)
-      try {
-        const { args, ...status } = await configure(profile, mcp)
+      // Only retry discovery during setup. Never replay a message on another CLI.
+      return selectExecutable(binary, name, custom, async (path) => {
+        const profile = await privateProfile(binary, path)
+        const { args, ...status } = await configure(profile, mcp).catch(async (error) => {
+          await profile.clean()
+          throw error
+        })
         const isClaude = id === 'claude'
         let closed = false
         let running: Promise<void> | undefined
@@ -249,10 +253,7 @@ function provider(
             else void profile.clean()
           },
         }
-      } catch (e) {
-        await profile.clean()
-        throw e
-      }
+      })
     },
   }
 }

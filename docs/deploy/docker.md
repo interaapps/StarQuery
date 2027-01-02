@@ -2,6 +2,8 @@
 
 Choose the published image for a hosted instance or build from your checkout to include the latest local changes. Both approaches serve the web UI and API together and default to a SQLite metastore.
 
+Already running StarQuery? Follow the [upgrade guide](/deploy/upgrading) for backups, image tags, source builds and recovery.
+
 ## Run the Published Image
 
 ```bash

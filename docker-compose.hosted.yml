@@ -4,12 +4,14 @@ services:
       context: .
       dockerfile: Dockerfile.backend
       args:
+        STARQUERY_VERSION: ${STARQUERY_VERSION:-dev}
         VITE_LOCKED_SERVER_URL: /
         VITE_LOCKED_SERVER_NAME: StarQuery Hosted
     environment:
       HOST: 0.0.0.0
       PORT: 8080
       STARQUERY_MODE: hosted
+      STARQUERY_UPDATE_CHECKS: "${STARQUERY_UPDATE_CHECKS:-true}"
       STARQUERY_SQL_ADMIN: "${STARQUERY_SQL_ADMIN:-false}"
       STARQUERY_SERVER_NAME: StarQuery Hosted
       STARQUERY_META_DRIVER: sqlite

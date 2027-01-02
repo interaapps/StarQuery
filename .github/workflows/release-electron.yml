@@ -7,7 +7,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-electron-${{ github.ref }}
@@ -75,6 +75,10 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Stamp the tagged version into the packaged app
+        if: github.event_name == 'push'
+        run: node .github/scripts/release.mts prepare
 
       - name: Prepare Apple signing certificate
         if: runner.os == 'macOS' && env.APPLE_SIGN_CERTIFICATE_P12_BASE64 != ''
@@ -199,6 +203,17 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ env.STARQUERY_WINDOWS_CERTIFICATE_PASSWORD }}
         run: pnpm --dir packages/electron exec electron-forge make --skip-package --targets=@electron-forge/maker-msix
 
+      - name: Verify the shipped Developer ID signature and notarization ticket
+        if: github.event_name == 'push' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          zip="packages/electron/out/make/zip/darwin/$(node -p process.arch)/StarQuery-darwin-$(node -p process.arch)-${STARQUERY_RELEASE_VERSION}.zip"
+          ditto -x -k "$zip" "$RUNNER_TEMP/verify"
+          app="$RUNNER_TEMP/verify/StarQuery.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep '^Authority=Developer ID Application:'
+          xcrun stapler validate "$app"
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -206,9 +221,36 @@ jobs:
           path: packages/electron/out/make/**/*
           if-no-files-found: error
 
-      - name: Upload release assets
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+  release:
+    if: github.event_name == 'push'
+    needs: build-electron
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: electron-*
+          path: artifacts
+          merge-multiple: true
+      - name: Verify all packages and generate per-architecture macOS feeds
+        id: assets
+        run: node .github/scripts/release.mts assets
+      - name: Publish the complete GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: packages/electron/out/make/**/*
+          files: artifacts/**/*
           fail_on_unmatched_files: true
+          body: |
+            Read the [changelog](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md) and the [Docker upgrade guide](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/deploy/upgrading.md) before upgrading.
+          generate_release_notes: true
+          prerelease: ${{ steps.assets.outputs.preview == 'true' }}
+          make_latest: legacy
+      - name: Announce the desktop release
+        env:
+          MANUAL_UPDATE_TAG: ${{ vars.STARQUERY_MANUAL_UPDATE_TAG }}
+        run: node .github/scripts/release.mts desktop

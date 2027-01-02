@@ -1,9 +1,12 @@
 import axios from 'axios'
+import { ref } from 'vue'
 import { getStoredAuthTokenForUrl } from '@/services/auth-storage'
 
 export function normalizeServerUrl(url: string) {
   return url.trim().replace(/\/+$/, '')
 }
+
+export const activeRequests = ref(0)
 
 export function createBackendClient(baseUrl: string) {
   const normalizedBaseUrl = normalizeServerUrl(baseUrl)
@@ -11,6 +14,18 @@ export function createBackendClient(baseUrl: string) {
   const client = axios.create({
     baseURL: normalizedBaseUrl,
   })
+
+  if (typeof window !== 'undefined' && window.starqueryDesktop?.updates) {
+    const send = axios.getAdapter(client.defaults.adapter!)
+    client.defaults.adapter = async (config) => {
+      activeRequests.value++
+      try {
+        return await send(config)
+      } finally {
+        activeRequests.value--
+      }
+    }
+  }
 
   client.interceptors.request.use((config) => {
     const token = getStoredAuthTokenForUrl(normalizedBaseUrl)

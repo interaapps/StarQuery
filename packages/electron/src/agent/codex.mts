@@ -1,8 +1,8 @@
 import { readLimits, readTokens } from './usage.mts'
 import type { ProviderUsage } from '../../../types/agent.mts'
 import { instructions } from './instructions.mts'
-import { clientPaths, executableName, findExecutable } from './cli.mts'
-import { access, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { clientPaths, executableName, findExecutable, linkLoginFile } from './cli.mts'
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { startCodex } from './codex-rpc.mts'
@@ -28,7 +28,7 @@ async function profile(root: string, mcp: McpConnection) {
     )
   ) {
     try {
-      await symlink(login, join(home, 'auth.json'), 'file')
+      await linkLoginFile(login, join(home, 'auth.json'))
     } catch {
       throw new Error(
         'Cannot link the Codex file login into an isolated profile. On Windows enable Developer Mode for symlinks.',

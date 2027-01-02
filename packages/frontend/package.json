@@ -46,7 +46,7 @@
     "markdown-it": "14",
     "mermaid": "11",
     "papaparse": "5",
-    "pdfjs-dist": "5",
+    "pdfjs-dist": "^6.5.438",
     "pinia": "^3.0.1",
     "primevue": "^4.3.4",
     "sql-formatter": "15",

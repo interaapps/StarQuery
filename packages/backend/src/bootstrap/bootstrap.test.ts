@@ -226,6 +226,8 @@ test('the docs generator supports server variables and keeps references stable o
       .split('\n')
       .map((line) => [line.slice(0, -1), 'test-value']),
   )
+  for (const key of Object.keys(values))
+    if (key.endsWith('_BASE_URL')) values[key] = 'https://api.example.com'
   values.BOT_TOKEN = createRawAuthToken().raw
   const parsed = parseBootstrapConfig(JSON.parse(output.json), 'hosted', values)
   assert.equal(parsed.projects[0].dataSources.length, Object.keys(drivers).length)
@@ -247,6 +249,7 @@ test('every hosted driver accepts filled connection fields and uses the advertis
     setup.projects[0].sources = [source]
     const { fields, port } = connection(source)
     for (const field of fields) values[field.key] = (field.secret ? 'secret-' : 'example-') + field.key
+    if (type === 'http') values.baseUrl = 'https://api.example.com'
     const output = generate(setup)
     assert.deepEqual(output.issues, [])
     assert.deepEqual(output.missing, [])

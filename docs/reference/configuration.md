@@ -27,6 +27,7 @@ The Vite development server also accepts `STARQUERY_DEV_API_TARGET` as an option
 | `STARQUERY_UPDATE_CHECKS` | `true` | Set to `false` to disable both automatic and manual [update checks](/deploy/upgrading#check-for-a-release). Only versioned hosted servers query GitHub, on administrator access. |
 | `STARQUERY_FRONTEND_DIST_PATH` | `<cwd>/../frontend/dist` | Directory of built frontend assets served by the backend. |
 | `STARQUERY_REQUEST_BODY_LIMIT` | `100mb` | Caps JSON bodies and object uploads. Auth JSON is also capped at 16 KiB. |
+| `STARQUERY_HTTP_PRIVATE_ORIGINS` | unset | Comma-separated exact internal HTTP origins allowed in hosted mode, including scheme and port. For example, `https://orders.internal,http://inventory:8080`. Only add trusted services intended for datasource access. |
 | `STARQUERY_SQL_ADMIN` | `false` | Set to `true` to show PostgreSQL and MySQL administration under **Database tools** in the datasource context menu. |
 
 The request limit accepts a positive byte count or a size with `b`, `kb`, `mb` or `gb`. A value of `100mb` corresponds to 100 MiB. Check the reverse proxy's limit as well when troubleshooting uploads.

@@ -170,6 +170,7 @@ async function runFunction() {
 
 <template>
   <GenericQueryView
+    compact
     :source-name="props.data.sourceName"
     console-label="Convex Console"
     :run-button-label="runButtonLabel"

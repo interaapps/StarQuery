@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { resourceTableKey } from '@/components/table/use-column-relations'
 import { useMobileLayout } from '@/composables/useMobileLayout'
 import CollectionTools from './CollectionTools.vue'
 import DocumentList from '@/components/analysis/DocumentList.vue'
 import ResultTools from '@/components/analysis/ResultTools.vue'
 import { confirmProduction } from '@/services/production'
 
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, provide, nextTick, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import Message from 'primevue/message'
@@ -84,7 +85,7 @@ const documents = computed(
   () => result.value?.documents.map((doc) => ({ id: doc.idLabel, value: doc.document })) ?? [],
 )
 const viewerWidth = ref(420)
-const logsHeight = ref(160)
+const logsHeight = ref(120)
 const queryVisible = ref(true)
 const resultsVisible = ref(true)
 const logsVisible = ref(false)
@@ -719,6 +720,10 @@ watch(
   () => hasPendingChanges.value || !!documentEditorError.value,
   (value) => emit('dirty', value),
 )
+provide(
+  resourceTableKey,
+  computed(() => ({ ...props.data, tableName: databaseName.value + '/' + collectionName.value })),
+)
 </script>
 
 <template>
@@ -726,40 +731,6 @@ watch(
     <Message v-if="!canQuery" severity="warn" class="m-3 mb-0">
       This server account can open the datasource but cannot query MongoDB collections on it.
     </Message>
-
-    <div class="border-b app-border px-3 py-2 flex items-center justify-between gap-3">
-      <div class="min-w-0 space-y-0.5">
-        <div class="text-xs uppercase tracking-[0.16em] opacity-55 mono">MongoDB</div>
-        <div class="truncate text-sm">
-          <template v-if="hasSelectedCollection">
-            {{ databaseName }} / {{ collectionName }}
-          </template>
-          <template v-else-if="hasSelectedDatabase">
-            {{ databaseName }}
-          </template>
-          <template v-else> No database selected </template>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <CollectionTools
-          v-if="hasSelectedCollection && canQuery"
-          :key="databaseName + '/' + collectionName"
-          :data="data"
-          :database="databaseName"
-          :collection="collectionName"
-          :documents="documents"
-        />
-        <Button
-          icon="ti ti-player-play"
-          label="Run"
-          size="small"
-          :loading="isRunningQuery"
-          :disabled="!hasSelectedCollection || !canQuery || isSavingChanges"
-          @click="runQuery()"
-        />
-      </div>
-    </div>
 
     <Message v-if="!hasSelectedDatabase" severity="secondary" :closable="false" class="m-3 mb-0">
       Select a MongoDB database from the sidebar to manage its collections and documents.
@@ -815,7 +786,7 @@ watch(
           body-class="border-t app-border"
         >
           <template #title>
-            <span class="text-xs uppercase tracking-[0.16em] opacity-60 mono">Query</span>
+            <span class="truncate text-sm mono">{{ databaseName }} / {{ collectionName }}</span>
           </template>
 
           <template #actions>
@@ -834,6 +805,22 @@ watch(
               severity="secondary"
               size="small"
               @click="resetEditors"
+            />
+            <CollectionTools
+              v-if="hasSelectedCollection && canQuery"
+              :key="databaseName + '/' + collectionName"
+              :data="data"
+              :database="databaseName"
+              :collection="collectionName"
+              :documents="documents"
+            />
+            <Button
+              icon="ti ti-player-play"
+              label="Run"
+              size="small"
+              :loading="isRunningQuery"
+              :disabled="!hasSelectedCollection || !canQuery || isSavingChanges"
+              @click="runQuery()"
             />
           </template>
 
@@ -1051,7 +1038,11 @@ watch(
 
             <div
               v-if="result"
-              :class="mobile ? 'page-controls' : 'pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]'"
+              :class="
+                mobile
+                  ? 'page-controls'
+                  : 'pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]'
+              "
             >
               <div class="pointer-events-auto">
                 <DataPaginationBar
@@ -1082,6 +1073,7 @@ watch(
         <CollapsiblePanel
           v-if="logs.length"
           v-model:expanded="logsVisible"
+          header-class="!py-0 [&_.p-button]:!size-6 [&_.p-button]:!p-0"
           root-class="border-t app-border shrink-0"
           body-class="border-t app-border"
         >

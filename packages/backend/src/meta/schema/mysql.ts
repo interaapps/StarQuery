@@ -81,7 +81,7 @@ export const mysqlDataSources = mysqlTable(
       .references(() => mysqlProjects.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 255 }).notNull(),
     type: varchar('type', { length: 50 }).notNull(),
-    configJson: text('config_json').notNull(),
+    configJson: mediumtext('config_json').notNull(),
     position: int('position').notNull().default(0),
     createdAt: timestamp('created_at', { mode: 'string' }).notNull().default(sql`CURRENT_TIMESTAMP`),
     updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().default(sql`CURRENT_TIMESTAMP`),

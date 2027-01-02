@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useId } from 'vue'
-defineProps<{ inputs: string[]; fields: string[] }>()
+defineProps<{ inputs: string[]; fields: string[]; optional?: string[] }>()
 const map = defineModel<Record<string, string>>()
 const list = useId()
 function mapped(name: string) {
@@ -40,7 +40,8 @@ function change(name: string, value?: string) {
             )
           "
         >
-          <option value="auto">Auto{{ fields.includes(name) ? ' · ' + name : '' }}</option>
+          <option value="auto" v-if="optional?.includes(name)">Use default</option>
+          <option value="auto" v-else>Auto{{ fields.includes(name) ? ' · ' + name : '' }}</option>
           <option value="field">Row column</option>
           <option value="prompt">Ask when running</option>
         </select>

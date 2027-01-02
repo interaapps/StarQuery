@@ -1,7 +1,7 @@
 import ConfigForm from '@/datasources/elasticsearch/ConfigForm.vue'
 import { defineDataSourceDefinition } from '@/datasources/shared/module'
 import {
-  canSubmitTransportConfig,
+  transportIssue,
   createDefaultSshTunnelConfig,
   createDefaultTlsConfig,
   getTransportSecretFields,
@@ -36,32 +36,20 @@ export const elasticsearchDataSourceDefinition = defineDataSourceDefinition({
       ssh: createDefaultSshTunnelConfig(),
     }
   },
-  canSubmit(input) {
-    const tlsMode =
-      !!input.config.tls &&
-      typeof input.config.tls === 'object' &&
-      typeof (input.config.tls as Record<string, unknown>).mode === 'string'
-        ? String((input.config.tls as Record<string, unknown>).mode)
-        : 'disable'
-    const tlsCompatible =
-      tlsMode === 'disable' || /^https:\/\//i.test(String(input.config.node ?? '').trim())
-
-    return (
-      Boolean(
-        input.name.trim() &&
-          String(input.config.node ?? '').trim() &&
-          tlsCompatible &&
-          (String(input.config.apiKey ?? '').trim() ||
-            String(input.config.password ?? '').trim() ||
-            input.redactedSecretFields.includes('apiKey') ||
-            input.redactedSecretFields.includes('password') ||
-            !String(input.config.username ?? '').trim()),
-      ) &&
-      canSubmitTransportConfig({
-        config: input.config,
-        redactedSecretFields: input.redactedSecretFields,
-      })
+  submissionIssue({ config, redactedSecretFields }) {
+    const node = String(config.node ?? '').trim()
+    if (!node) return { message: 'Enter a node URL.' }
+    const mode = (config.tls as { mode?: string })?.mode ?? 'disable'
+    if (mode !== 'disable' && !/^https:\/\//i.test(node))
+      return { message: 'Use an HTTPS node URL when TLS is enabled.' }
+    if (
+      String(config.username ?? '').trim() &&
+      !['apiKey', 'password'].some(
+        (key) => String(config[key] ?? '').trim() || redactedSecretFields.includes(key),
+      )
     )
+      return { message: 'Enter a password or API key.' }
+    return transportIssue({ config, redactedSecretFields })
   },
   getFormProps({ redactedSecretFields }) {
     return { redactedSecretFields }

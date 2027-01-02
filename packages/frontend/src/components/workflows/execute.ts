@@ -1,5 +1,5 @@
 import { isLocal, writes } from '../../../../types/flow-blocks.mts'
-import { resourceStep } from './resource-step.ts'
+import { resourceStep, stepTarget } from './resource-step.ts'
 import { createBackendClient } from '@/services/backend-api'
 import { sourceContext } from '@/services/workspace-actions'
 import { confirmProduction } from '@/services/production'
@@ -87,7 +87,7 @@ export async function runSteps(
       !(await confirmProduction(
         ctx,
         'Run ' + s.name + (s.each ? ' up to ' + batchLimit + ' times' : '') + '?',
-        [s.query, s.payload].filter(Boolean).join('\n'),
+        [stepTarget(s, [source]), s.payload].filter(Boolean).join('\n'),
       ))
     )
       throw new Error('Production execution declined.')

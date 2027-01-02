@@ -12,6 +12,7 @@ On desktop, **Ask agent** opens the [agent](/guide/mcp) beside your work. **Open
 
 ## Work with tabs
 
+- Use the collapse icon next to **Search** in the sidebar or **Cmd/Ctrl+Shift+J** for **Zen mode**. Tabs, split panes and the agent stay open. Use the expand icon at the top left or **Esc** to restore navigation.
 - Drag a tab to reorder it. Right-click and choose **Pin tab** to keep it on the left when closing other tabs.
 - With at least two tabs open on a wide screen, choose **Split view**. Drag the divider to resize the panes or double-click it to give them equal space. Choose **Close split view** to return to one pane.
 - Use **Reopen closed tab** in the palette or **Cmd/Ctrl+Shift+T** to recover up to 25 recently closed tabs in the current workspace session. SQL text can be restored. Previous results, discarded grid edits and open transactions cannot.
@@ -20,6 +21,16 @@ On desktop, **Ask agent** opens the [agent](/guide/mcp) beside your work. **Open
 Pinning a tab keeps the editor open. To keep a copy of the loaded rows for comparison, use [Pin result](/guide/tables-and-results#compare-two-results).
 
 [![PostgreSQL query and results next to the Inventory dashboard in Split view](/screenshots/split-view.png)](/screenshots/split-view.png)
+
+## Share a StarQuery link
+
+Right-click a table, resource or interface tab and select **Copy StarQuery link**. A workflow has a link action in the sidebar. For a specific saved SQL table row, right-click a cell and choose **Copy StarQuery row link**. Row links contain primary key values. Review the name, path and keys before sharing.
+
+Choose **Cmd/Ctrl+K → StarQuery links** to open a link, inspect its destination or copy a web link in the browser. The recipient needs the same server, workspace and permissions. Opening a row uses a filtered lookup, which requires SQL write access. Links omit editor SQL and filters. A workflow link opens the editor or run dialog for review.
+
+## Check the connection
+
+Open the status dot in the tab bar for **Connection health**. StarQuery Desktop skips this indicator and its periodic checks for the built-in **Local computer** server. StarQuery tracks server response times while the app is visible. Choose **Check now** to test the current datasource or enable monitoring every 30 seconds. A probe connects and runs a small query, sends a Redis ping or lists resources. HTTP endpoints require an explicit request.
 
 ## Mark a production workspace
 

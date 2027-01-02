@@ -57,6 +57,8 @@ function state(c: Chat) {
   const msg = c.messages[c.messages.length - 1]
   if (msg?.blocks.some((b) => b.type === 'interface' && b.state === 'pending'))
     return 'Review draft'
+  if (msg?.blocks.some((b) => b.type === 'approval' && b.http && b.state === 'pending'))
+    return 'Review HTTP'
   if (msg?.blocks.some((b) => b.type === 'approval' && b.state === 'pending')) return 'Review SQL'
   return msg?.status === 'running' ? 'Working' : c.temporary ? 'Temporary' : time(c.updated)
 }

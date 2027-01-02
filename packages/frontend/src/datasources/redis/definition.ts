@@ -1,7 +1,7 @@
 import ConfigForm from '@/datasources/redis/ConfigForm.vue'
 import { defineDataSourceDefinition } from '@/datasources/shared/module'
 import {
-  canSubmitTransportConfig,
+  transportIssue,
   createDefaultSshTunnelConfig,
   createDefaultTlsConfig,
   getTransportSecretFields,
@@ -37,18 +37,10 @@ export const redisDataSourceDefinition = defineDataSourceDefinition({
       ssh: createDefaultSshTunnelConfig(),
     }
   },
-  canSubmit(input) {
-    return (
-      Boolean(
-        input.name.trim() &&
-          String(input.config.host ?? '').trim() &&
-          Number(input.config.port ?? 0) > 0,
-      ) &&
-      canSubmitTransportConfig({
-        config: input.config,
-        redactedSecretFields: input.redactedSecretFields,
-      })
-    )
+  submissionIssue({ config, redactedSecretFields }) {
+    if (!String(config.host ?? '').trim()) return { message: 'Enter a host.' }
+    if (!(Number(config.port) > 0)) return { message: 'Enter a valid port.' }
+    return transportIssue({ config, redactedSecretFields })
   },
   getFormProps({ redactedSecretFields }) {
     return { redactedSecretFields }

@@ -61,11 +61,14 @@
   @apply pt-4;
 }
 
-.electron.electron-mac .app-left-rail {
-  padding-top: 2rem;
+/* Without the rail the workspace starts underneath the macOS window controls. */
+.electron-mac .workspace-tabs.sidebar-collapsed,
+.electron-mac.mobile .workspace-tabs {
+  padding-left: var(--app-rail-width);
 }
 
 .electron.electron-mac:not(.mobile) .app-left-rail {
+  padding-top: 36px;
   /* Keep the logo and workspace buttons at their original size. */
   padding-inline: 12.5px;
 }

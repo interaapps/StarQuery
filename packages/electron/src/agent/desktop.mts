@@ -13,7 +13,7 @@ import { codex } from './codex.mts'
 import { claude, antigravity } from './headless.mts'
 import { opencode } from './opencode.mts'
 import { createSessions } from './sessions.mts'
-import { runSetup, setupPlan } from './setup.mts'
+import { runSetup, setupPlan, signInClaude } from './setup.mts'
 import type { AgentProvider } from './provider.mts'
 import type { AgentTurn, SetupAction, WorkspaceAnswer } from '../../../types/agent.mts'
 
@@ -90,6 +90,13 @@ export function attachAgent(
       if (action === 'login') {
         // Use the exact executable that reported signed out, including a Desktop fallback.
         if (loginTarget?.id !== id) throw new Error('Reconnect the provider before signing in.')
+        if (id === 'claude') {
+          const status = await signInClaude(loginTarget.path, operation.signal, (path) =>
+            host.connect(provider, path),
+          )
+          if (status) loginTarget = undefined
+          return status
+        }
         return await runSetup(plan, operation.signal, loginTarget.path)
       }
       const info = await inspect(provider)

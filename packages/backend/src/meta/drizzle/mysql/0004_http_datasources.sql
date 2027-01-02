@@ -1,0 +1,1 @@
+ALTER TABLE `data_sources` MODIFY COLUMN `config_json` mediumtext NOT NULL;

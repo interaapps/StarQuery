@@ -1,3 +1,4 @@
+import { httpDataSourceDefinition } from '@/datasources/http/definition'
 import { cassandraDataSourceDefinition } from '@/datasources/cassandra/definition'
 import { clickHouseDataSourceDefinition } from '@/datasources/clickhouse/definition'
 import { cockroachDbDataSourceDefinition } from '@/datasources/cockroachdb/definition'
@@ -27,6 +28,7 @@ const DATA_SOURCE_DEFINITIONS: Record<DataSourceType, RegisteredDataSourceDefini
   mariadb: mariadbDataSourceDefinition,
   postgres: postgresDataSourceDefinition,
   cockroachdb: cockroachDbDataSourceDefinition,
+  http: httpDataSourceDefinition,
   convex: convexDataSourceDefinition,
   sqlite: sqliteDataSourceDefinition,
   duckdb: duckDbDataSourceDefinition,
@@ -161,7 +163,12 @@ export function createDataSourceFormState(type: DataSourceType, source?: DataSou
   const nextType = source?.type ?? type
   const definition = getRegisteredDataSourceDefinition(nextType)
   const redactedSecretFields = getRedactedSecretFields(source)
-  let config = hydrateTransportConfig(source?.config ?? {}, definition.createDefaultConfig())
+  // HTTP editors change nested endpoint and parameter arrays before saving.
+  const raw = source?.config ?? {}
+  let config = hydrateTransportConfig(
+    nextType === 'http' ? JSON.parse(JSON.stringify(raw)) : raw,
+    definition.createDefaultConfig(),
+  )
 
   for (const secretField of redactedSecretFields) {
     config = setValueAtPath(config, secretField, '')
@@ -199,13 +206,14 @@ export function buildDataSourcePayload(input: {
   }
 }
 
-export function canSubmitDataSourcePayload(input: {
+export function dataSourceSubmissionIssue(input: {
   name: string
   type: DataSourceType
   config: Record<string, unknown>
   redactedSecretFields?: string[]
 }) {
-  return getRegisteredDataSourceDefinition(input.type).canSubmit({
+  if (!input.name.trim()) return { message: 'Enter a datasource name.', path: ['name'] }
+  return getRegisteredDataSourceDefinition(input.type).submissionIssue({
     name: input.name,
     config: input.config,
     redactedSecretFields: input.redactedSecretFields ?? [],

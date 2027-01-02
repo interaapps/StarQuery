@@ -23,13 +23,10 @@ export const convexDataSourceDefinition = defineDataSourceDefinition({
       authToken: '',
     }
   },
-  canSubmit(input) {
-    return Boolean(
-      input.name.trim() &&
-        String(input.config.deploymentUrl ?? '').trim() &&
-        (String(input.config.adminKey ?? '').trim() ||
-          input.redactedSecretFields.includes('adminKey')),
-    )
+  submissionIssue({ config, redactedSecretFields }) {
+    if (!String(config.deploymentUrl ?? '').trim()) return { message: 'Enter the deployment URL.' }
+    if (!String(config.adminKey ?? '').trim() && !redactedSecretFields.includes('adminKey'))
+      return { message: 'Enter the admin key.' }
   },
   getFormProps({ redactedSecretFields }) {
     return { redactedSecretFields }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { remaining } from '../ttl'
 import RedisKeys from './RedisKeys.vue'
 import { resourceTableKey } from '@/components/table/use-column-relations'
 import { computed, provide, ref, watch, onBeforeUnmount } from 'vue'
@@ -49,14 +50,16 @@ const selectedItem = computed<DataSourceResourceItem | null>(() => {
 
   return listing.value?.items[focusedRowIndex.value] ?? null
 })
+const keyTtl = computed(() => {
+  const meta = listing.value?.details?.metadata
+  if (typeof meta?.ttlMs === 'number') return remaining(meta.ttlMs, elapsed.value)
+  const value = meta?.ttlSeconds
+  return typeof value === 'number' ? remaining(value * 1000, elapsed.value) : undefined
+})
 const detailEntries = computed(() =>
-  Object.entries(listing.value?.details?.metadata ?? {}).map(([label, value]) => ({
-    label,
-    value:
-      label === 'ttlSeconds' && typeof value === 'number'
-        ? remaining(value * 1000, elapsed.value)
-        : String(value),
-  })),
+  Object.entries(listing.value?.details?.metadata ?? {})
+    .filter(([label]) => label !== 'ttlSeconds' && label !== 'ttlMs')
+    .map(([label, value]) => ({ label, value: String(value) })),
 )
 const previewTitle = computed(
   () => listing.value?.preview?.title ?? listing.value?.details?.name ?? 'Redis Preview',
@@ -102,12 +105,6 @@ function pushLog(entry: Omit<SQLActivityEntry, 'id'>) {
   ].slice(0, 20)
 }
 
-function remaining(ttl: unknown, elapsed: number) {
-  if (typeof ttl !== 'number') return '—'
-  if (ttl === -1 || ttl === -1000) return 'Persistent'
-  const seconds = Math.ceil((ttl - elapsed) / 1000)
-  return seconds <= 0 ? 'Expired' : seconds.toLocaleString() + ' s'
-}
 const elapsed = ref(0)
 let timer: number | undefined
 let requestId = 0
@@ -275,6 +272,7 @@ watch(
     :table-name="currentPath || 'keys'"
     :show-pagination="false"
     :activity-logs="logs"
+    :logs-initially-visible="false"
     empty-log-message="No Redis browser logs yet."
     :read-warning-message="
       !canBrowse ? 'This server account can open the datasource but cannot load Redis keys.' : null
@@ -297,6 +295,7 @@ watch(
         @click="loadRedisData({ cursor: listing.page.nextCursor })"
       />
       <RedisKeys
+        :elapsed="elapsed"
         v-if="listing && !isPreviewMode"
         :items="listing.items"
         :more="listing.page?.hasMore"
@@ -357,6 +356,9 @@ watch(
         <div class="flex items-center gap-2 min-w-0 flex-1">
           <span class="text-xs uppercase tracking-[0.16em] opacity-55 mono">Key</span>
           <span class="text-sm truncate">{{ currentPath }}</span>
+          <span v-if="keyTtl" class="shrink-0 mono text-xs opacity-70 tabular-nums"
+            >TTL {{ keyTtl }}</span
+          >
         </div>
         <div v-if="detailEntries.length" class="flex flex-wrap gap-2 py-1">
           <span

@@ -7,6 +7,11 @@ import library from 'mermaid/dist/mermaid.min.js?raw'
 const props = defineProps<{ code: string; large?: boolean }>()
 const el = ref<HTMLIFrameElement>()
 const height = ref(200)
+const zoom = ref(1)
+function scale(by: number) {
+  zoom.value = by === 0 ? 1 : Math.max(0.25, Math.min(8, zoom.value * by))
+  el.value?.contentWindow?.postMessage({ zoom: zoom.value, seq }, '*')
+}
 const error = ref('')
 const dark = ref(document.documentElement.classList.contains('dark'))
 useMutationObserver(
@@ -20,10 +25,18 @@ const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content=
 <script nonce="${nonce}">${library}
 <\/script>
 <script nonce="${nonce}">
-let latest=0
+let latest=0, applyZoom, drag
+document.addEventListener('pointerdown', e=>{
+ if(e.button !== 0) return
+ drag=[e.clientX+scrollX,e.clientY+scrollY]
+ document.body.setPointerCapture(e.pointerId)
+})
+document.addEventListener('pointermove', e=>{if(drag)scrollTo(drag[0]-e.clientX,drag[1]-e.clientY)})
+document.addEventListener('lostpointercapture',()=>drag=null)
 window.addEventListener('message',async event=>{
  if(event.source!==parent)return
- const {code,dark,seq}=event.data
+ const {code,dark,seq,zoom}=event.data
+ if(zoom){ if(seq===latest)applyZoom?.(zoom); return }
  document.documentElement.style.backgroundColor=dark?'#19191c':'#ffffff'
  latest=seq
  try{
@@ -33,7 +46,22 @@ window.addEventListener('message',async event=>{
   document.body.innerHTML=result.svg
   document.querySelectorAll('a').forEach(a=>a.replaceWith(...a.childNodes))
   const svg=document.querySelector('svg')
-  const resize=()=>parent.postMessage({seq,height:svg.getBoundingClientRect().height+18},'*')
+  const max=svg.getBoundingClientRect().width
+  let factor=1
+  svg.style.maxWidth='none'
+  svg.style.height='auto'
+  const resize=()=>{
+   const base=Math.min(max||Infinity, Math.max(1,document.documentElement.clientWidth-16))
+   svg.style.width=(base*factor)+'px'
+   svg.style.cursor=factor>1?'grab':'auto'
+   parent.postMessage({seq,height:svg.getBoundingClientRect().height/factor+18},'*')
+  }
+  applyZoom=z=>{
+   const ratio=z/factor,x=(scrollX+innerWidth/2)*ratio-innerWidth/2,y=(scrollY+innerHeight/2)*ratio-innerHeight/2
+   factor=z
+   resize()
+   scrollTo(z===1?0:x,z===1?0:y)
+  }
   resize()
   window.onresize=resize
  }catch{parent.postMessage({seq,error:true},'*')}
@@ -49,6 +77,7 @@ watch(
   () => {
     if (!ready.value || blocked.value) return
     error.value = ''
+    zoom.value = 1
     el.value?.contentWindow?.postMessage({ code: props.code, dark: dark.value, seq: ++seq }, '*')
   },
   { flush: 'post' },
@@ -69,6 +98,11 @@ onUnmounted(() => window.removeEventListener('message', receive))
       'Preview supports diagrams up to 30,000 characters without directives or click actions.'
     }}
   </p>
+  <div v-if="!blocked && !error" class="flex items-center justify-end gap-3 p-1 text-xs">
+    <button aria-label="Zoom out" class="ti ti-zoom-out p-1" @click="scale(0.8)" />
+    <button title="Reset zoom" class="mono" @click="scale(0)">{{ Math.round(100 * zoom) }}%</button>
+    <button aria-label="Zoom in" class="ti ti-zoom-in p-1" @click="scale(1.25)" />
+  </div>
   <iframe
     v-if="!blocked"
     v-show="!error"

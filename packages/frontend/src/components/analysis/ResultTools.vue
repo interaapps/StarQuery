@@ -1,16 +1,33 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
+import { displayRow, preferences } from '@/services/preferences'
+import { relationKey } from '@/datasources/shared-sql/relation-context'
+import type { JoinSource } from './views'
+import { openResults } from './open-results'
+import Popover from 'primevue/popover'
+import {
+  inject,
+  onMounted,
+  onBeforeUnmount,
+  computed,
+  defineAsyncComponent,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import Select from 'primevue/select'
+import type { SQLTableColumn } from '@/types/sql'
 import type { ChartSpec } from '../../../../types/chart.mts'
 import { compare, display, type Snapshot } from './result-data'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useToast } from 'primevue/usetoast'
 import { useTabsStore } from '@/stores/tabs-store'
 
+const MapView = defineAsyncComponent(() => import('./MapView.vue'))
+const CalendarView = defineAsyncComponent(() => import('./CalendarView.vue'))
+const JoinTabs = defineAsyncComponent(() => import('./JoinTabs.vue'))
 const QuickChart = defineAsyncComponent(() => import('./QuickChart.vue'))
-import type { SQLTableColumn } from '@/types/sql'
 const GenerateCode = defineAsyncComponent(() => import('./GenerateCode.vue'))
 const generating = ref(false)
 const props = defineProps<
@@ -33,6 +50,46 @@ watch(
   },
 )
 const snapshot = shallowRef<Snapshot>()
+const tools = ref<HTMLElement>()
+const menu = ref<InstanceType<typeof Popover>>()
+const origin = ref('')
+const target = ref('')
+const context = inject(relationKey, null)
+const read = (): JoinSource => ({
+  name: props.name,
+  rows: props.rows.map(displayRow),
+  columns: props.columns,
+  table: context?.value.data.tableName,
+  source: context?.value.data.sourceId,
+  links: context?.value.related,
+})
+onMounted(() => {
+  origin.value =
+    tools.value?.closest<HTMLElement>('[data-workspace-tab]')?.dataset.workspaceTab ?? ''
+  if (origin.value) openResults.set(origin.value, read)
+})
+onBeforeUnmount(() => {
+  if (openResults.get(origin.value) === read) openResults.delete(origin.value)
+})
+const views = [
+  { name: 'Join tabs', icon: 'ti-arrows-join' },
+  { name: 'Map view', icon: 'ti-map' },
+  { name: 'Calendar view', icon: 'ti-calendar' },
+] as const
+const extra = ref<(typeof views)[number]['name']>()
+function showView(name: (typeof views)[number]['name'], id = '') {
+  menu.value?.hide()
+  target.value = id
+  snapshot.value = read()
+  extra.value = name
+}
+function drop(event: DragEvent) {
+  const id = event.dataTransfer?.getData('application/x-starquery-tab')
+  if (id && id !== origin.value && openResults.has(id)) showView('Join tabs', id)
+  else
+    toast.add({ severity: 'warn', summary: 'Drop another tab with a loaded result.', life: 2400 })
+}
+
 const key = ref('')
 const limit = ref(80)
 const options = computed(() => [
@@ -68,8 +125,17 @@ const diff = computed(() => {
   }
 })
 watch(
-  () => [workspace.currentServerId, workspace.currentProjectId],
-  () => (view.value = undefined),
+  () => [
+    workspace.currentServerId,
+    workspace.currentProjectId,
+    preferences.value.masking,
+    preferences.value.sensitive,
+  ],
+  () => {
+    view.value = undefined
+    extra.value = undefined
+    snapshot.value = undefined
+  },
 )
 function clearPin() {
   view.value = undefined
@@ -77,7 +143,50 @@ function clearPin() {
 }
 </script>
 <template>
-  <div class="flex items-center shrink-0">
+  <div
+    ref="tools"
+    class="flex items-center shrink-0"
+    @dragover.prevent.stop
+    @drop.prevent.stop="drop"
+  >
+    <Button
+      text
+      severity="secondary"
+      size="small"
+      icon="ti ti-layout-grid"
+      aria-label="Result views"
+      v-tooltip.bottom="'Join tabs · Map · Calendar'"
+      :disabled="!columns.length"
+      @click="menu?.toggle($event)"
+    />
+    <Popover ref="menu">
+      <div class="flex flex-col gap-1">
+        <Button
+          v-for="item in views"
+          :key="item.name"
+          text
+          size="small"
+          severity="secondary"
+          class="justify-start"
+          :label="item.name"
+          :icon="'ti ' + item.icon"
+          @click="showView(item.name)"
+        />
+        <span class="text-xs opacity-60">Uses loaded rows</span>
+      </div>
+    </Popover>
+    <Dialog
+      v-if="extra && snapshot"
+      modal
+      :visible="true"
+      :header="extra + ' · ' + snapshot.name"
+      class="w-[70rem] max-w-[96vw]"
+      @update:visible="extra = undefined"
+    >
+      <JoinTabs v-if="extra === 'Join tabs'" :data="snapshot" :origin="origin" :target="target" />
+      <MapView v-else-if="extra === 'Map view'" :data="snapshot" />
+      <CalendarView v-else :data="snapshot" />
+    </Dialog>
     <Button
       text
       severity="secondary"

@@ -1,3 +1,4 @@
+import { checkEndpoint, type HttpConfig, type HttpResponse } from '../../../../types/http.mts'
 import { computed, inject, ref, shallowReactive, type InjectionKey, type Ref } from 'vue'
 import { useToast } from 'primevue/usetoast'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -122,7 +123,11 @@ export function createRuntime(
       const row = selected[parent.id]
       rows = row && rows.includes(row) ? [row] : []
     }
-    if (!derived && parent && (w.mode === 'table' || w.mode === 'resource')) {
+    if (
+      !derived &&
+      parent &&
+      (w.mode === 'table' || (w.mode === 'resource' && (source(w)?.type !== 'http' || !w.to)))
+    ) {
       if (parent.kind === 'filter')
         rows = rows.filter((r) =>
           matches(
@@ -182,7 +187,27 @@ export function createRuntime(
     const type = source(w)?.type
     if (w.kind === 'image' && (type === 's3' || type === 'minio')) return empty()
     let rows: Row[], total: number | undefined
-    if (type === 'elasticsearch' && w.table) {
+    if (type === 'http') {
+      if (!w.table) return empty()
+      const inputs: Record<string, unknown> = { ...w.httpVariables }
+      if (w.link && w.to) {
+        const value = parameter(w)
+        if (value == null || value === '') return empty()
+        inputs[w.to] = value
+      }
+      checkEndpoint(source(w)!.config as HttpConfig, w.table, false, inputs)
+      const { data } = await client.post<HttpResponse>(
+        url + '/http/request',
+        {
+          endpointId: w.table,
+          variables: inputs,
+          limit: w.limit,
+        },
+        { signal },
+      )
+      rows = data.rows
+      total = data.total
+    } else if (type === 'elasticsearch' && w.table) {
       const { data } = await client.post<ElasticsearchSearchResult>(
         url + '/elasticsearch/search',
         { index: w.table, body: {}, size: w.limit },

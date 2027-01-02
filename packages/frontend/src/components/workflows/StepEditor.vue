@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import EndpointSelect from '@/datasources/http/EndpointSelect.vue'
 import { blocks, canRepeat, isLocal, jsonBody, textBody } from '../../../../types/flow-blocks.mts'
+import { httpInputs, isRead, requiredInputs, type HttpConfig } from '../../../../types/http.mts'
 import { computed, ref, watch } from 'vue'
 import { createBackendClient } from '@/services/backend-api'
 import { sourceContext } from '@/services/workspace-actions'
@@ -17,6 +19,26 @@ const step = defineModel<Step>({ required: true })
 const flows = useWorkflows()
 const sources = computed(() => flows.sources.filter((s) => flows.accepts(step.value.kind, s)))
 const source = computed(() => sources.value.find((s) => s.id === step.value.source))
+const http = computed(() =>
+  source.value?.type === 'http' ? (source.value.config as HttpConfig) : undefined,
+)
+const endpoints = computed(
+  () =>
+    http.value?.endpoints.filter((ep) => isRead(ep.method) === (step.value.kind === 'httpRead')) ??
+    [],
+)
+const endpoint = computed(() => endpoints.value.find((ep) => ep.id === step.value.query))
+function pickEndpoint() {
+  const ep = endpoint.value
+  if (!ep || !http.value) return
+  const required = requiredInputs(http.value, ep)
+  step.value.payload = JSON.stringify(
+    Object.fromEntries(required.map((n) => [n, '{{' + n + '}}'])),
+    null,
+    2,
+  )
+  step.value.bindings = {}
+}
 const tables = ref<string[]>([]),
   failed = ref(false)
 watch(
@@ -97,7 +119,7 @@ const value = (e: Event) => (e.target as HTMLInputElement).value
         >Datasource<select
           v-model="step.source"
           aria-label="Step datasource"
-          @change="step.kind === 'table' && (step.query = '')"
+          @change="(step.kind === 'table' || blocks[step.kind][2] === 'HTTP') && (step.query = '')"
         >
           <option value="">Choose datasource…</option>
           <option v-for="s in sources" :key="s.id" :value="s.id">
@@ -165,21 +187,60 @@ const value = (e: Event) => (e.target as HTMLInputElement).value
             </option></select
           ><small>Returns one row with a value column.</small></label
         >
-        <label v-if="step.op !== 'count'"
+        <label v-if="blocks[step.kind][2] === 'HTTP'"
+          >Endpoint
+          <EndpointSelect
+            v-model="step.query"
+            :endpoints="endpoints"
+            show-clear
+            @change="pickEndpoint"
+          />
+          <small v-if="endpoint && http"
+            >{{ endpoint.path }} · Inputs
+            {{
+              httpInputs(http, endpoint)
+                .map((v) => v.name)
+                .join(', ') || 'none'
+            }}</small
+          >
+          <small v-else>{{
+            step.kind === 'httpRead' ? 'GET, HEAD or OPTIONS' : 'POST, PUT, PATCH or DELETE'
+          }}</small>
+        </label>
+        <label v-else-if="step.op !== 'count'"
           >{{ label
           }}<input
             v-model="step.query"
             :aria-label="label"
             :placeholder="step.kind === 'variable' ? 'customer_id' : label"
         /></label>
+        <label v-if="step.kind === 'redisSet'"
+          >TTL in seconds
+          <input
+            type="number"
+            min="1"
+            max="2147483647"
+            step="1"
+            placeholder="Persistent"
+            :value="step.ttlSeconds"
+            @input="
+              step.ttlSeconds =
+                ($event.target as HTMLInputElement).value === ''
+                  ? undefined
+                  : ($event.target as HTMLInputElement).valueAsNumber
+            "
+          />
+        </label>
         <label v-if="jsonBody(step.kind) || textBody(step.kind)"
           >{{
             jsonBody(step.kind)
-              ? step.kind === 'mongoFind'
-                ? 'Filter JSON'
-                : step.kind.startsWith('convex')
-                  ? 'Arguments JSON'
-                  : 'Document / query JSON'
+              ? blocks[step.kind][2] === 'HTTP'
+                ? 'Variables JSON'
+                : step.kind === 'mongoFind'
+                  ? 'Filter JSON'
+                  : step.kind.startsWith('convex')
+                    ? 'Arguments JSON'
+                    : 'Document / query JSON'
               : 'Value'
           }}
           <textarea

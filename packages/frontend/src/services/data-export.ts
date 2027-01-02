@@ -1,3 +1,4 @@
+import { binaryBytes, encode64 } from './binary.ts'
 export type DataExportFormat = 'csv' | 'json' | 'sql' | 'xml' | 'html'
 
 export type DataExportInput = {
@@ -206,9 +207,61 @@ export function triggerDataExport(format: DataExportFormat, input: DataExportInp
   URL.revokeObjectURL(url)
 }
 
-export const copyFormats = ['JSON', 'SQL', 'Markdown', 'HTML', 'WHERE IN'] as const
+export const copyFormats = [
+  'JSON',
+  'SQL',
+  'Markdown',
+  'HTML',
+  'WHERE IN',
+  'CSV',
+  'TypeScript',
+  'Python',
+  'Kotlin',
+  'Base64',
+] as const
 export function copyContent(format: (typeof copyFormats)[number], input: DataExportInput) {
   const { columns, rows } = input
+  if (format === 'Base64') {
+    if (columns.length !== 1 || rows.length !== 1) throw new Error('Select one cell.')
+    const value = rows[0][columns[0]]
+    return encode64(binaryBytes(value, false) ?? new TextEncoder().encode(normalizeValue(value)))
+  }
+  if (format === 'TypeScript') return 'const rows = ' + buildJsonContent(input) + ' as const;'
+  if (format === 'Python' || format === 'Kotlin') {
+    const kotlin = format === 'Kotlin'
+    function literal(value: unknown): string {
+      if (value == null) return kotlin ? 'null' : 'None'
+      if (typeof value === 'boolean' && !kotlin) return value ? 'True' : 'False'
+      if (
+        typeof value === 'number' &&
+        kotlin &&
+        Number.isInteger(value) &&
+        Math.abs(value) > 2147483647 &&
+        Number.isSafeInteger(value)
+      )
+        return value + 'L'
+      if (Array.isArray(value))
+        return (
+          (kotlin ? 'listOf<Any?>(' : '[') + value.map(literal).join(', ') + (kotlin ? ')' : ']')
+        )
+      if (typeof value === 'object')
+        return (
+          (kotlin ? 'mapOf<String, Any?>(' : '{') +
+          Object.entries(value)
+            .map(([k, v]) => literal(k) + (kotlin ? ' to ' : ': ') + literal(v))
+            .join(', ') +
+          (kotlin ? ')' : '}')
+        )
+      const text = JSON.stringify(value)
+      return kotlin ? text.split('$').join('\\$') : text
+    }
+    return (
+      (kotlin ? 'val rows = listOf(' : 'rows = [') +
+      '\n  ' +
+      rows.map(literal).join(',\n  ') +
+      (kotlin ? '\n)' : '\n]')
+    )
+  }
   if (format === 'WHERE IN') {
     if (columns.length !== 1 || !rows.length)
       throw new Error('Select one column with at least one row.')
@@ -246,6 +299,28 @@ export function copyContent(format: (typeof copyFormats)[number], input: DataExp
     ].join('\n')
   }
   return buildExportContent(format.toLowerCase() as DataExportFormat, input)
+}
+
+export const pasteFormats = ['TSV', 'CSV', 'CSV (semicolon)', 'JSON'] as const
+export type PasteFormat = (typeof pasteFormats)[number]
+
+export function detectPasteFormat(text: string, filename = ''): PasteFormat {
+  if (/\.json$/i.test(filename) || (!filename && /^\s*(?:\{|\[\s*\{)/.test(text))) return 'JSON'
+  if (/\.tsv$/i.test(filename)) return 'TSV'
+  // Look at separators outside quoted cells only. Users can override the guess before importing.
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '"') quoted = !quoted
+    if (quoted) continue
+    if (c === '\r' || c === '\n') break
+    if (c === '\t') return 'TSV'
+    if (c === ';' || c === ',') {
+      if (!filename && text.includes('\t')) return 'TSV'
+      return c === ';' ? 'CSV (semicolon)' : 'CSV'
+    }
+  }
+  return filename ? 'CSV' : 'TSV'
 }
 
 export function parseSpreadsheet(text: string, separator = '\t') {

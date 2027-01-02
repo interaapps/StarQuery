@@ -7,6 +7,13 @@ defineProps<{ compact?: boolean }>()
 const agent = useAgentStore()
 const provider = computed(() => agent.providers.find((p) => p.id === agent.provider))
 const install = computed(() => agent.setupAction === 'install')
+const claudeCommand = computed(() => {
+  const path = agent.status?.path
+  if (provider.value?.id !== 'claude' || !path || install.value) return
+  return provider.value.executable.endsWith('.exe')
+    ? "& '" + path.replace(/'/g, "''") + "'"
+    : "'" + path.replace(/'/g, "'\\''") + "'"
+})
 const hasTerminal = computed(
   () => install.value || agent.setupStep === 'install' || !!agent.installLog,
 )
@@ -125,10 +132,22 @@ watch(
             provider.setup.install
           }}</code>
         </template>
-        Sign in using the CLI, then select Reconnect. Use the full executable path if needed.
-        <code class="mono block mt-2 p-2 bg-neutral-500/10 rounded break-all select-all">{{
-          provider.setup.login
-        }}</code>
+        <template v-if="claudeCommand">
+          Check the same Claude Code installation that StarQuery uses.
+          <code class="mono block my-2 p-2 bg-neutral-500/10 rounded break-all select-all"
+            >{{ claudeCommand }} auth status</code
+          >
+          If signed out, run this command. Then select Reconnect.
+          <code class="mono block mt-2 p-2 bg-neutral-500/10 rounded break-all select-all"
+            >{{ claudeCommand }} auth login</code
+          >
+        </template>
+        <template v-else>
+          Sign in using the CLI, then select Reconnect. Use the full executable path if needed.
+          <code class="mono block mt-2 p-2 bg-neutral-500/10 rounded break-all select-all">{{
+            provider.setup.login
+          }}</code>
+        </template>
       </div>
     </details>
   </div>

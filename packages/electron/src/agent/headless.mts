@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   checkSelection,
+  applyClaudeEnvironment,
   cliModel,
   executableName,
   privateProfile,
@@ -19,9 +20,8 @@ const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
 async function configureClaude(profile: Profile, mcp: McpConnection) {
   // Claude's OS keychain is tied to its original config directory. Isolate
   // discovery with the CLI flags instead of cloning user settings or sessions.
-  profile.env.HOME = homedir()
-  profile.env.USERPROFILE = homedir()
-  for (const key of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']) {
+  applyClaudeEnvironment(profile.env, profile.path)
+  for (const key of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']) {
     if (process.env[key]) profile.env[key] = process.env[key]
   }
   profile.env.ENABLE_TOOL_SEARCH = 'false'

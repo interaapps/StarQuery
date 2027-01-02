@@ -23,7 +23,11 @@ function tool(
     },
     annotations: {
       readOnlyHint: ![
+        'request_starquery_api',
+        'request_redis',
+        'set_column_relation',
         'request_sql',
+        'request_http',
         'create_interface',
         'update_interface',
         'create_workflow',
@@ -31,7 +35,7 @@ function tool(
         'run_workflow',
         'link_workflow',
       ].includes(name),
-      openWorldHint: false,
+      openWorldHint: name === 'request_http' || name === 'run_workflow',
     },
   }
 }
@@ -48,7 +52,7 @@ const chartSchema = z.toJSONSchema(chartInput, { target: 'draft-7', io: 'input' 
 const changes = z.toJSONSchema(interfaceChanges, { target: 'draft-7', io: 'input' })
 delete changes.$schema
 const layoutHelp =
-  'Use unique page and widget IDs across the layout. New pages need name, new widgets need kind. Source is a sourceId. Record actions default to off. Use field and category for measures and groupings. Width spans 1–12 columns. Use source and table on a table widget. Link charts (bar/line/pie/doughnut) and stats (count/sum/average/min/max/unique/first) to its ID without source for its filtered, loaded rows (default 100). A table can link to a filter (search/date/number/select) with to=column. For workflows use action="workflow" and workflowId on button widgets, optionally link a table/gallery and set workflowColumns. For tables or galleries use rowActions:[{id,label,style:"default",kind:"workflow",workflowId,columns:{}}]. Preserve existing actions or use link_workflow. In suggest mode StarQuery asks for approval. In full mode the draft is saved directly. Never publishes.'
+  'Use unique page and widget IDs across the layout. New pages need name, new widgets need kind. Source is a sourceId. Record actions default to off. Use field and category for measures and groupings. Width spans 1–12 columns. Use source and table on a table widget. For HTTP data set mode=resource, table=read endpoint ID, httpVariables=scalar inputs and optionally link a filter or selection with to=variable. HTTP button actions use action=http, mode=resource and table=endpoint ID. For HTTP rowActions use kind=http, source, endpointId and columns mapping variable names to row fields. Link charts (bar/line/pie/doughnut) and stats (count/sum/average/min/max/unique/first) to its ID without source for its filtered, loaded rows (default 100). A table can link to a filter (search/date/number/select) with to=column. For workflows use action="workflow" and workflowId on button widgets, optionally link a table/gallery and set workflowColumns. For tables or galleries use rowActions:[{id,label,style:"default",kind:"workflow",workflowId,columns:{}}]. Preserve existing actions or use link_workflow. In suggest mode StarQuery asks for approval. In full mode the draft is saved directly. Never publishes.'
 function schema(value: z.ZodType) {
   const json = z.toJSONSchema(value, { target: 'draft-7', io: 'input' })
   delete json.$schema
@@ -56,7 +60,7 @@ function schema(value: z.ZodType) {
 }
 const definition = schema(workflow)
 const flowHelp =
-  'Use 1–20 blocks with unique short IDs other than start. Each requires id, name, kind, source (sourceId), query, bindings (default {}), from:{step:"start" or parent ID, port:"next" or branch "yes"/"no"}. Positions auto-arrange. sql uses :param, by default a workflow input of the same name. To bind a prior column use bindings:{param:{type:"step",step:"upstreamId",field:"column"}}. Use each=that ID for up to 100 rows, otherwise first row. table query is a table name, resource query a path. branch uses empty source and query, predicate:{test:"rows",field:"",value:""} or a comparison on the prior first row. Local blocks use source="". variable: query=variable name, payload=text or "{{param}}" (accepts bindings). Later :name in SQL or {{name}} in text, paths or quoted JSON values automatically references an upstream variable. filter uses predicate, sort uses query=field and op asc/desc, select or distinct uses comma-separated query fields, limit uses a number string, aggregate uses query=field and op count/sum/avg/min/max returning value. mongoFind/mongoInsert query=database/collection, elasticSearch/elasticIndex query=index, convexQuery/convexMutation/convexAction query=function path. Supply payload as a JSON object encoded as a string for these. redisGet/redisSet query=key, objectList/objectVersions/objectPut query=path, redisSet/objectPut use text payload. Include description, even if empty. Saving never executes.'
+  'Use 1–20 blocks with unique short IDs other than start. Each requires id, name, kind, source (sourceId), query, bindings (default {}), from:{step:"start" or parent ID, port:"next" or branch "yes"/"no"}. Positions auto-arrange. sql uses :param, by default a workflow input of the same name. To bind a prior column use bindings:{param:{type:"step",step:"upstreamId",field:"column"}}. Use each=that ID for up to 100 rows, otherwise first row. table query is a table name, resource query a path. branch uses empty source and query, predicate:{test:"rows",field:"",value:""} or a comparison on the prior first row. Local blocks use source="". variable: query=variable name, payload=text or "{{param}}" (accepts bindings). Later :name in SQL or {{name}} in text, paths or quoted JSON values automatically references an upstream variable. filter uses predicate, sort uses query=field and op asc/desc, select or distinct uses comma-separated query fields, limit uses a number string, aggregate uses query=field and op count/sum/avg/min/max returning value. mongoFind/mongoInsert query=database/collection, elasticSearch/elasticIndex query=index, convexQuery/convexMutation/convexAction query=function path. For HTTP use httpRead (GET/HEAD/OPTIONS) or httpWrite (POST/PUT/PATCH/DELETE), query=fixed endpoint ID from list_resources. Supply payload as a JSON object encoded as a string for these, mapping HTTP input names to values. redisGet/redisSet query=key, objectList/objectVersions/objectPut query=path, redisSet/objectPut use text payload. redisSet optionally accepts a positive integer ttlSeconds (atomic SET EX). Include description, even if empty. Saving never executes.'
 const workspaceTools = [
   tool(
     'read_workflow',
@@ -137,10 +141,60 @@ const workspaceTools = [
   tool('read_editor', 'Read an open SQL editor including unsaved edits by tab ID.', {
     tabId: string,
   }),
-  tool('list_resources', 'Browse non-SQL resources by path. Pass an empty path for the root.', {
-    sourceId: string,
-    path: string,
-  }),
+  tool(
+    'list_resources',
+    'Browse non-SQL resources by path. Pass an empty path for the root. For HTTP use path to search endpoints by name or ID, then supply the exact ID for details.',
+    {
+      sourceId: string,
+      path: string,
+    },
+  ),
+  tool(
+    'list_api',
+    'Discover StarQuery API methods, relative path templates and payload formats allowed for this datasource. Use before request_starquery_api.',
+    { sourceId: string },
+  ),
+  tool(
+    'request_starquery_api',
+    'Call one StarQuery datasource API operation from list_api. Copy method and path template exactly. Pass the table name or saved SQL ID as id for :table or :entry. body is a JSON object encoded as a string, GET uses it as query params. No URLs, headers, credentials, admin or auth. Use request_sql for raw SQL and request_http for configured external HTTP endpoints. Suggest requires one approval per call. Never retry failed, declined or uncertain writes.',
+    {
+      sourceId: string,
+      method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'DELETE'] },
+      path: string,
+      id: string,
+      body: string,
+    },
+    ['id', 'body'],
+  ),
+  tool(
+    'request_redis',
+    'Execute one Redis data command. For a key with TTL use SET key "value" EX seconds (or PX milliseconds). EXPIRE updates an existing key. Read TTL with TTL key. Suggest requests approval. Never retry a declined or uncertain change.',
+    { sourceId: string, command: string },
+  ),
+  tool(
+    'read_column_relations',
+    'List this device’s local Manage columns links for a table. Resource grids use their browser table name, e.g. keys for Redis.',
+    { sourceId: string, table: string },
+  ),
+  tool(
+    'set_column_relation',
+    'Configure a local link used by Manage columns, Entity Explorer and Follow ID. Read links first. Provide sourceId, table, column, action and body as a JSON string with target sourceId, target (table, database/collection, index, endpoint ID, Redis key or bucket/key template using {{value}}), field (SQL column, lookup field or HTTP variable), optional objectId boolean and valuePath. Example body {"sourceId":"redisId","target":"user:{{value}}"}. Use index (zero-based string) to replace or remove one existing link. Omit body for remove. No database changes.',
+    {
+      sourceId: string,
+      table: string,
+      column: string,
+      action: { type: 'string', enum: ['add', 'replace', 'remove'] },
+      index: string,
+      body: string,
+    },
+    ['index', 'body'],
+  ),
+  tool(
+    'request_http',
+    'Send a single request to a configured HTTP endpoint from list_resources. Supply named scalar inputs only, JSON fields as encoded strings. Never supply credentials or URLs. In suggest mode use only when explicitly asked. Never retry a declined, failed or uncertain request.',
+    { sourceId: string, endpointId: string, inputs: schema(workflowInputs) },
+    ['inputs'],
+  ),
   tool(
     'request_sql',
     'Execute SQL on a writable source. In suggest mode use only for explicit execution requests and wait for approval. In full mode execution is automatic. Never retry a declined, failed or uncertain change.',
@@ -265,6 +319,21 @@ export function validateTurn(turn: AgentTurn) {
   }
 }
 
+// A turn-local hint keeps older dashboard requests from steering a new chart.
+export function artifactHint(prompt: string) {
+  const wantsChart =
+    /\b(?:graphs?|graphen|plots?|chart|charts|grafik|schaubild|\w*diagramm)\b/i.test(prompt)
+  const dashboard = /\b(?:dashboard|interface)s?\b/i.test(prompt)
+  const noDashboard = /\b(?:kein(?:e|en)?|ohne|no|without|not a) (?:dashboard|interface)\b/i.test(
+    prompt,
+  )
+  if (dashboard && !noDashboard)
+    return 'Native Interface draft: create_interface or read_interface + update_interface. A chart or Mermaid alone does not create it.'
+  if (/\bmermaid\b/i.test(prompt)) return 'Mermaid for a structural diagram in chat.'
+  if (wantsChart)
+    return 'Standalone data plot: use render_chart with an actual dataset in chat. Do not save an Interface.'
+}
+
 export function createTools(
   turn: AgentTurn,
   emit: (output: AgentOutput) => void,
@@ -284,6 +353,7 @@ export function createTools(
   const datasets = new Map<string, Dataset>()
   let latest: string | undefined
   const summary = {
+    artifactHint: artifactHint(turn.prompt),
     dialect,
     workspace: !!turn.context.workspace,
     mode: turn.context.mode ?? 'suggest',
@@ -308,7 +378,7 @@ export function createTools(
           Object.hasOwn(entry.inputSchema.properties, k) &&
           (name === 'render_chart' ||
             ['changes', 'definition', 'inputs', 'columns'].includes(k) ||
-            validText(args[k], k === 'sql' ? 32768 : 1024) ||
+            validText(args[k], ['sql', 'command', 'body'].includes(k) ? 32768 : 1024) ||
             (args[k] === '' && (k === 'search' || k === 'path'))),
       )
     )
@@ -330,7 +400,7 @@ export function createTools(
           )
         extra.definition = parsed.data
       }
-      if (name === 'run_workflow')
+      if (name === 'run_workflow' || name === 'request_http')
         extra.inputs = workflowInputs.parse(inputs === undefined ? {} : inputs)
       if (name === 'link_workflow' && columns !== undefined)
         extra.columns = columnMap.parse(columns)
@@ -349,7 +419,10 @@ export function createTools(
       ).then((data) => {
         if (
           name === 'sample_rows' ||
+          name === 'request_starquery_api' ||
+          name === 'request_redis' ||
           name === 'request_sql' ||
+          name === 'request_http' ||
           name === 'read_result' ||
           name === 'run_workflow'
         ) {

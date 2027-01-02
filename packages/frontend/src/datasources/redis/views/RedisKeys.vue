@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { remaining } from '../ttl'
 import Tree from 'primevue/tree'
 import type { TreeNode } from 'primevue/treenode'
 import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
 import type { DataSourceResourceItem } from '@/types/datasources'
-const props = defineProps<{ items: DataSourceResourceItem[]; more?: boolean }>()
+const props = defineProps<{ items: DataSourceResourceItem[]; elapsed: number; more?: boolean }>()
 const emit = defineEmits<{ open: [key: string] }>()
 const visible = ref(false)
 const memory = ref(false)
@@ -89,7 +90,10 @@ function open(path: string) {
           class="mono text-xs hover:underline break-all text-left"
           @click="open(node.data.item.path)"
         >
-          {{ node.label }}</button
+          {{ node.label }}
+          <span class="ml-2 opacity-60 tabular-nums">{{
+            remaining(node.data.item.metadata?.ttlMs, elapsed)
+          }}</span></button
         ><span v-else class="mono text-xs"
           >{{ node.label }} <span class="opacity-60">{{ node.data.count }}</span></span
         ></template

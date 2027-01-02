@@ -44,6 +44,11 @@ export function bindWorkflows(scope: {
     return flows.source(s)
   }
   function resolve(s: Step) {
+    if (
+      (s.kind === 'httpRead' || s.kind === 'httpWrite') &&
+      (!prefs.allowHttp || !agentPrefs.value.allowHttp)
+    )
+      throw new Error('Agent HTTP requests are disabled.')
     if (writes(s.kind) && (!prefs.allowSql || !agentPrefs.value.allowSql))
       throw new Error('Agent SQL and workflow writes are disabled.')
     return source(s)

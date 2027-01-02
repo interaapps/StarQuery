@@ -10,6 +10,8 @@ const labels = {
   node: 'Node URL',
   apiKey: 'API key',
   index: 'Default index',
+  baseUrl: 'Base URL',
+  credential: 'Bearer token',
   deploymentUrl: 'Deployment URL',
   adminKey: 'Admin key',
   authToken: 'Auth token',
@@ -22,6 +24,7 @@ const labels = {
 }
 type Field = keyof typeof labels
 const examples: Partial<Record<Field, string>> = {
+  baseUrl: 'https://api.example.com',
   host: 'db.internal',
   database: 'analytics',
   user: 'reader',
@@ -34,6 +37,7 @@ const secrets = new Set<Field>([
   'password',
   'uri',
   'apiKey',
+  'credential',
   'adminKey',
   'authToken',
   'accessKey',
@@ -64,6 +68,7 @@ export const drivers = {
   mongodb: { label: 'MongoDB', required: ['uri'] },
   redis: { label: 'Redis', port: 6379, required: ['host'], optional: ['username', 'password'] },
   elasticsearch: { label: 'Elasticsearch', required: ['node', 'apiKey'], optional: ['index'] },
+  http: { label: 'HTTP / REST', required: ['baseUrl'], optional: ['credential'] },
   convex: { label: 'Convex', required: ['deploymentUrl', 'adminKey'], optional: ['authToken'] },
   s3: { label: 'S3', port: 443, ...storage },
   minio: { label: 'MinIO', port: 9000, ...storage },
@@ -110,7 +115,7 @@ export function connection(source: Source) {
     placeholder: optional.includes(key) ? 'Optional' : (examples[key] ?? 'Set on server'),
     variable: source.prefix.trim() + '_' + key.replace(/[A-Z]/g, (c) => '_' + c).toUpperCase(),
   }))
-  return { fields, port, tls: type !== 'oracle' && type !== 'convex' }
+  return { fields, port, tls: !['oracle', 'convex', 'http'].includes(type) }
 }
 export type Project = { id: number; name: string; sources: Source[] }
 export type Grant = { project: number; source: number; level: 'read' | 'write' }
@@ -210,6 +215,10 @@ export function generate(setup: Setup, { inlineSecrets = false, maskSecrets = fa
         if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535)
           issues.add('Ports must be between 1 and 65535.')
         config.port = s.port
+      }
+      if (s.type === 'http') {
+        config.endpoints = [{ id: 'root', name: 'Root', path: '/', method: 'GET' }]
+        if (config.credential) config.authType = 'bearer'
       }
       if (tls && s.tls) config.tls = { mode: s.tls }
       if (s.type === 'redis' && s.databaseIndex !== undefined && s.databaseIndex !== '') {

@@ -47,7 +47,7 @@ const emit = defineEmits<{
             v-else-if="props.collapsible"
             :class="`ti ${expanded ? 'ti-chevron-down' : 'ti-chevron-right'}`"
           />
-          <i :class="`ti ti-${props.sourceIcon}`" />
+          <i v-if="props.sourceIcon" :class="`ti ti-${props.sourceIcon}`" />
           <span class="truncate">{{ props.name }}</span>
         </div>
       </Button>

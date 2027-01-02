@@ -22,7 +22,7 @@ export const duckDbDataSourceDefinition = defineDataSourceDefinition({
       filePath: '',
     }
   },
-  canSubmit(input) {
-    return Boolean(input.name.trim() && String(input.config.filePath ?? '').trim())
+  submissionIssue({ config }) {
+    if (!String(config.filePath ?? '').trim()) return { message: 'Enter a database file path.' }
   },
 })

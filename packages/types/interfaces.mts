@@ -1,4 +1,4 @@
-import { rowAction, columnMap } from './workflows.mts'
+import { rowAction, columnMap, workflowInputs } from './workflows.mts'
 import { z } from 'zod'
 
 // The editor, agent and backend use the same persisted document format.
@@ -47,6 +47,7 @@ const widget = z.object({
   display: text,
   content: text,
   action: text,
+  httpVariables: workflowInputs.optional(),
   workflowId: text.optional(),
   workflowColumns: columnMap.optional(),
   rowActions: z.array(rowAction).max(12).optional(),
@@ -135,6 +136,7 @@ const widgetPatch = widget
         'workflow',
         'download',
         'redis',
+        'http',
       ])
       .optional(),
     target: text

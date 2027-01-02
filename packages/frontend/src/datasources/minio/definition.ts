@@ -1,7 +1,7 @@
 import ConfigForm from '@/datasources/minio/ConfigForm.vue'
 import { defineDataSourceDefinition } from '@/datasources/shared/module'
 import {
-  canSubmitTransportConfig,
+  transportIssue,
   createDefaultSshTunnelConfig,
   createDefaultTlsConfig,
   getTransportSecretFields,
@@ -24,7 +24,11 @@ export const minioDataSourceDefinition = defineDataSourceDefinition({
     ssh: true,
     tls: true,
   },
-  secretFields: ['secretKey', 'sessionToken', ...getTransportSecretFields({ ssh: true, tls: true })],
+  secretFields: [
+    'secretKey',
+    'sessionToken',
+    ...getTransportSecretFields({ ssh: true, tls: true }),
+  ],
   createDefaultConfig() {
     return {
       endPoint: '127.0.0.1',
@@ -39,20 +43,13 @@ export const minioDataSourceDefinition = defineDataSourceDefinition({
       ssh: createDefaultSshTunnelConfig(),
     }
   },
-  canSubmit(input) {
-    return (
-      Boolean(
-        input.name.trim() &&
-          String(input.config.endPoint ?? '').trim() &&
-          Number(input.config.port ?? 0) > 0 &&
-          String(input.config.accessKey ?? '').trim() &&
-          (String(input.config.secretKey ?? '').trim() || input.redactedSecretFields.includes('secretKey')),
-      ) &&
-      canSubmitTransportConfig({
-        config: input.config,
-        redactedSecretFields: input.redactedSecretFields,
-      })
-    )
+  submissionIssue({ config, redactedSecretFields }) {
+    if (!String(config.endPoint ?? '').trim()) return { message: 'Enter the storage endpoint.' }
+    if (!(Number(config.port) > 0)) return { message: 'Enter a valid port.' }
+    if (!String(config.accessKey ?? '').trim()) return { message: 'Enter the access key.' }
+    if (!String(config.secretKey ?? '').trim() && !redactedSecretFields.includes('secretKey'))
+      return { message: 'Enter the secret key.' }
+    return transportIssue({ config, redactedSecretFields })
   },
   getFormProps({ redactedSecretFields }) {
     return { redactedSecretFields }

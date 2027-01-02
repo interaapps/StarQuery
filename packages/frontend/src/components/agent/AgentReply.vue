@@ -91,12 +91,21 @@ const parts = computed(() => {
   <InterfaceProposal v-else-if="block.type === 'interface'" :block="block" />
   <div v-else-if="block.type === 'approval'" class="border app-border rounded-xl overflow-hidden">
     <div class="flex items-center gap-1.5 px-3 py-2 text-xs bg-amber-500/10">
-      <i class="ti ti-shield-check" /> SQL · {{ block.sourceName }}
+      <i class="ti ti-shield-check" /> {{ block.operation ?? (block.http ? 'HTTP' : 'SQL') }} ·
+      {{ block.sourceName }}
     </div>
-    <HighlightedCode lang="sql" :code="block.sql" />
+    <HighlightedCode :lang="block.http ? 'json' : 'sql'" :code="block.http ?? block.sql" />
     <div v-if="block.state === 'pending'" class="px-3 pb-3">
       <p class="text-xs mb-3">
-        This SQL can change data. Run it once and share the result with your model provider?
+        {{
+          block.operation === 'Local column relation'
+            ? 'Apply this local link change on this device?'
+            : block.operation
+              ? 'Send this StarQuery API request once? It can change data. Results follow your sample settings.'
+              : block.http
+                ? 'Send this HTTP request once and share the result according to your sample settings?'
+                : 'This SQL can change data. Run it once and share the result with your model provider?'
+        }}
       </p>
       <div class="flex gap-2 justify-end">
         <Button

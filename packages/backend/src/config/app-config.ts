@@ -11,6 +11,7 @@ export type AppConfig = {
   host: string
   publicUrl?: string
   corsAllowedOrigins: string[]
+  httpPrivateOrigins?: string[]
   frontendDistPath?: string
   serverName: string
   mode: AppMode
@@ -93,6 +94,20 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: Number(env.PORT ?? '3000'),
     host: env.HOST ?? '127.0.0.1',
     publicUrl: env.STARQUERY_PUBLIC_URL?.trim() || undefined,
+    httpPrivateOrigins: (env.STARQUERY_HTTP_PRIVATE_ORIGINS ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const url = new URL(entry)
+        if (
+          !['http:', 'https:'].includes(url.protocol) ||
+          url.username || url.password || url.pathname !== '/' || url.search || url.hash
+        ) {
+          throw new Error('STARQUERY_HTTP_PRIVATE_ORIGINS requires comma-separated HTTP(S) origins without paths.')
+        }
+        return url.origin
+      }),
     corsAllowedOrigins: (env.STARQUERY_CORS_ALLOWED_ORIGINS ?? '')
       .split(',')
       .map((entry) => entry.trim())

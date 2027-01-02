@@ -8,6 +8,7 @@ import {
   operators,
   blocks,
 } from './flow-blocks.mts'
+import { checkEndpoint, type HttpConfig } from './http.mts'
 import { z } from 'zod'
 import { parseSql, type Bindings, type BindValue } from './sql.mts'
 
@@ -37,6 +38,7 @@ const step = z.strictObject({
   name,
   source: id.or(z.literal('')),
   kind: z.enum(kinds),
+  ttlSeconds: z.number().int().positive().max(2147483647).optional(),
   payload: z.string().max(65536).optional(),
   op: z.enum(operators).optional(),
   query: z.string().max(65536),
@@ -83,7 +85,8 @@ export const rowAction = z.strictObject({
   id,
   label: name,
   style: z.enum(['default', 'primary', 'danger']),
-  kind: z.enum(['sql', 'workflow']),
+  kind: z.enum(['sql', 'workflow', 'http']),
+  endpointId: id.optional(),
   source: z.string().optional(),
   sql: z.string().max(65536).optional(),
   workflowId: z.string().optional(),
@@ -389,11 +392,18 @@ export function renderBody(s: Step, params?: Bindings): Record<string, unknown> 
     throw new Error('Expected a JSON object in ' + s.name + '.')
   return visit(body, 0) as Record<string, unknown>
 }
+export function checkHttpStep(s: Step, config: Record<string, unknown>) {
+  if (s.kind !== 'httpRead' && s.kind !== 'httpWrite') return
+  checkEndpoint(config as HttpConfig, s.query, s.kind === 'httpWrite', renderBody(s))
+}
+
 function checkBlock(s: Step, path: Step[]) {
   const k = s.kind
   const fail = () => {
     throw new Error('Check the settings for ' + s.name + '.')
   }
+  if (blocks[k][2] === 'HTTP' && !id.safeParse(s.query).success)
+    throw new Error('Choose a fixed HTTP endpoint for ' + s.name + '.')
   if (jsonBody(k)) renderBody(s)
   else if (!textBody(k) && s.payload !== undefined) fail()
   if (s.op !== undefined && k !== 'sort' && k !== 'aggregate') fail()

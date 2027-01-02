@@ -74,9 +74,12 @@ const modeHelp = computed(() => {
   if (agent.mode === 'full')
     return agent.running && agent.latest?.mode === 'full'
       ? 'Switching to Suggest stops this task. Changes already made will remain.'
-      : 'Switch to Suggest to review SQL runs, interface saves and workflow actions.'
+      : 'Switch to Suggest to review requests, SQL runs, local relation changes, interface saves and workflow actions.'
   const prefs = agentPrefs.value
   const actions = [
+    prefs.allowApi && 'send StarQuery API requests and Redis commands',
+    prefs.allowRelations && 'change local column relations',
+    prefs.allowHttp && 'send requests to configured HTTP endpoints',
     prefs.allowSql && 'run SQL that can change or delete data',
     prefs.interfaces && 'save interface drafts including unsaved edits',
     prefs.workflows && 'save and run workflows',
@@ -522,6 +525,9 @@ function onChart(m: ChatMessage, i: number, chart: AgentOutput) {
                 agent.chat.workspace &&
                 (agentPrefs.interfaces ||
                   agentPrefs.workflows ||
+                  agentPrefs.allowApi ||
+                  agentPrefs.allowRelations ||
+                  agentPrefs.allowHttp ||
                   agentPrefs.allowSql ||
                   agent.mode === 'full')
               "

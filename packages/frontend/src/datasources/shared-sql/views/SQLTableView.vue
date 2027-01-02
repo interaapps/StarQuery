@@ -163,7 +163,13 @@ const serializeRowForSave = (rowValues: Record<string, unknown>) =>
 
 const buildDraftRows = (resultRows: Record<string, unknown>[]) =>
   resultRows.map((row) =>
-    tableDraft(createRowId(), row, columns.value, tableDetails.value!.primaryKeys, normalizeCellValue),
+    tableDraft(
+      createRowId(),
+      row,
+      columns.value,
+      tableDetails.value!.primaryKeys,
+      normalizeCellValue,
+    ),
   )
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
@@ -272,7 +278,9 @@ const links = ref<Relation[]>([])
 provide(
   relationKey,
   computed(() => ({
-    links: links.value,
+    links: links.value.filter((l) => l.table === props.data.tableName),
+    related: links.value,
+    keys: tableDetails.value?.primaryKeys ?? [],
     data: props.data,
     canRun: canRunSql.value,
     schema: browseSchema(sourceType.value, sourceRecord.value?.config.schema),
@@ -305,7 +313,9 @@ async function refreshLinks() {
   const request = (controller = new AbortController())
   const result = await loadRelations(client, source, true, request.signal)
   if (!request.signal.aborted)
-    links.value = result.links.filter((link) => link.table === props.data.tableName)
+    links.value = result.links.filter(
+      (l) => l.table === props.data.tableName || l.referencedTable === props.data.tableName,
+    )
 }
 const fetchTableDetails = async () => {
   void refreshLinks()
@@ -585,7 +595,11 @@ const saveChanges = async () => {
       .filter((row) => row.state === 'deleted' && row.original)
       .map((row) => row.original!)
 
-    const { data: saved } = await client.post<{ inserted: number; updated: number; deleted: number }>(
+    const { data: saved } = await client.post<{
+      inserted: number
+      updated: number
+      deleted: number
+    }>(
       `/api/projects/${props.data.projectId}/sources/${props.data.sourceId}/tables/${encodeURIComponent(props.data.tableName)}/save`,
       {
         primaryKeys: tableDetails.value.primaryKeys,

@@ -11,6 +11,8 @@ export const blocks = {
   select: ['Select columns', 'columns', 'Transform'],
   distinct: ['Remove duplicates', 'layers-subtract', 'Transform'],
   aggregate: ['Aggregate', 'sum', 'Transform'],
+  httpRead: ['Read endpoint', 'download', 'HTTP'],
+  httpWrite: ['Send request', 'send', 'HTTP'],
   mongoFind: ['Find documents', 'search', 'MongoDB'],
   mongoInsert: ['Insert document', 'file-plus', 'MongoDB'],
   redisGet: ['Get key', 'key', 'Redis'],
@@ -30,6 +32,7 @@ export const isLocal = (k: Kind) => ['Logic', 'Transform'].includes(blocks[k][2]
 export const writes = (k: Kind) =>
   [
     'sql',
+    'httpWrite',
     'mongoInsert',
     'redisSet',
     'elasticIndex',
@@ -37,7 +40,8 @@ export const writes = (k: Kind) =>
     'convexAction',
     'objectPut',
   ].includes(k)
-export const jsonBody = (k: Kind) => ['MongoDB', 'Elasticsearch', 'Convex'].includes(blocks[k][2])
+export const jsonBody = (k: Kind) =>
+  ['MongoDB', 'Elasticsearch', 'Convex', 'HTTP'].includes(blocks[k][2])
 export const textBody = (k: Kind) => ['variable', 'redisSet', 'objectPut'].includes(k)
 export function sourceMatches(k: Kind, type: string) {
   const group = blocks[k][2]

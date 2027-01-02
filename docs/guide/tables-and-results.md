@@ -13,6 +13,14 @@ Editing or deleting an existing SQL row requires a complete primary key. Tables 
 
 A [manual transaction](/guide/sql-editor#manual-transactions) in a SQL tab does not include grid saves. To try out a change and roll it back, run it inside the same SQL tab as the transaction.
 
+## Smart Clipboard and sample data
+
+Right-click a selection and choose **Copy as** to copy SQL, CSV, JSON, Markdown, HTML, TypeScript, Python or Kotlin. For a single cell, choose **Base64**. In an editable SQL table, paste with **Cmd/Ctrl+V** to open **Smart Clipboard**. Check the detected JSON, CSV or TSV format, review column mappings and add the rows as drafts.
+
+Choose **Generate fake rows** to prepare 1–500 drafts. StarQuery skips masked, read-only, auto-increment and defaulted columns. Check constraints, unique values and foreign keys before saving.
+
+Use **Inspect cell** on binary data or switch to **Binary / Base64** for encoded strings. Inspect bytes as hex, UTF-8 or Base64, preview common images and PDFs, or download the bytes.
+
 ## Configure columns and links
 
 Choose **Manage columns** or right-click a column header. Search for a field, hide or freeze columns, move them up or down and choose a syntax highlighter such as JSON, SQL or Markdown. Preview a few rows before choosing **Apply**. **Reset layout** restores the default layout.
@@ -27,6 +35,20 @@ Choose **Manage columns** or right-click a column header. Search for a field, hi
 | Find a document | Choose the MongoDB collection or Elasticsearch index and its lookup field. Enable **Use ObjectId** for a MongoDB ObjectId. |
 
 Use **Insert value** to include the cell, a JSON field or a different column from the same row. Apply the settings and use **Open linked value** on a cell. Masked columns have no previews or links. For links based on database constraints or virtual foreign keys, see [Schema explorer](/guide/database-tools#schema-explorer).
+
+## Explore a record
+
+Right-click a cell and choose **Explore entity** to see related records. The explorer combines incoming and outgoing SQL relationships with local links. Under **Manage columns**, one ID can point to several targets, such as a customer record, a Redis profile and an object path.
+
+Choose **Follow ID** to keep a snapshot of the row in the tab bar while you navigate. **Refresh previews** loads up to five rows per related resource using the snapshot values. Open HTTP links individually. To use changed IDs, follow the updated row again.
+
+## Join tabs, map points and browse dates
+
+Open **Result views** in the grid toolbar. These views use loaded rows.
+
+- **Join tabs** matches a column in each of two open grids. You can also drag another tab onto the result tools. Choose Inner, Left, Right or Full. Keys must have matching types. Nulls never match. Duplicate keys produce every pair. Results are limited to 10,000 rows or 500,000 cells.
+- **Map view** plots latitude and longitude columns or GeoJSON using local country boundaries. It checks the first 5,000 rows. Select a feature to inspect its row.
+- **Calendar view** groups ISO dates or Unix timestamps by day. Choose a date field and label, then select a day to inspect its rows.
 
 ## Compare two results
 

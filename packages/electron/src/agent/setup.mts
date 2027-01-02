@@ -2,6 +2,9 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { AgentStatus } from '../../../types/agent.mts'
+import { applyClaudeEnvironment } from './cli.mts'
 import { installOutput } from './install-output.mts'
 
 // The renderer can only request a known provider and action. Never accept a
@@ -200,8 +203,10 @@ export async function runSetup(
   try {
     active.throwIfAborted()
     const env = environment(plan, !loginPath)
-    if (loginPath) await run(loginPath, plan.loginArgs, cwd, env, active)
-    else {
+    if (loginPath) {
+      if (plan.id === 'claude') applyClaudeEnvironment(env, loginPath)
+      await run(loginPath, plan.loginArgs, cwd, env, active)
+    } else {
       output?.append('Downloading ' + plan.url)
       output?.flush()
       const script = await installer(plan, active)
@@ -223,4 +228,37 @@ export async function runSetup(
     await rm(cwd, { force: true, recursive: true, maxRetries: 3 }).catch(() => {})
   }
   return true
+}
+
+// Use the original executable for the whole login, even if discovery would now
+// pick a different CLI. Only an authenticated provider session counts as success.
+export async function signInClaude(
+  path: string,
+  signal: AbortSignal,
+  connect: (path: string) => Promise<AgentStatus | null>,
+): Promise<AgentStatus | false> {
+  const plan = setupPlan('claude')
+  if (!plan) throw new Error('Claude Code setup is unavailable on this platform.')
+  const current = await connect(path)
+  if (signal.aborted || !current) return false
+  if (current.signedIn) return current
+
+  let failure: unknown
+  try {
+    if (!(await runSetup(plan, signal, path))) return false
+  } catch (error) {
+    // The browser may have completed before a later CLI step failed.
+    failure = error
+  }
+  for (const wait of [0, 500, 1500, 3000]) {
+    if (wait) await delay(wait, undefined, { signal }).catch(() => {})
+    if (signal.aborted) return false
+    const status = await connect(path)
+    if (signal.aborted || !status) return false
+    if (status.signedIn) return status
+  }
+  if (failure) throw failure
+  throw new Error(
+    'Claude Code still reports signed out. Open Settings → Providers → Terminal instructions to check this installation, then select Reconnect.',
+  )
 }

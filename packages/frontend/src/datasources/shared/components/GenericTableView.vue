@@ -74,7 +74,7 @@ const props = withDefaults(
     readWarningMessage: null,
     statusMessage: null,
     logsInitiallyVisible: true,
-    logsInitialHeight: 160,
+    logsInitialHeight: 120,
     showRefreshButton: true,
     showSaveButton: true,
     showDiscardButton: true,
@@ -233,6 +233,16 @@ defineExpose({
           />
         </div>
         <div v-show="!mobile || moreTools" class="table-tools contents">
+          <Button
+            v-if="canEdit && sql"
+            size="small"
+            text
+            severity="secondary"
+            icon="ti ti-dice"
+            aria-label="Generate fake rows"
+            v-tooltip.bottom="'Generate fake rows'"
+            @click="extendedDataTable?.generateFake()"
+          />
           <Button
             v-if="canEdit && sql"
             size="small"

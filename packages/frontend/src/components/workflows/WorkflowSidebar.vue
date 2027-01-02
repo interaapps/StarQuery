@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { useCopyLink } from '@/services/link-actions'
+import { useWorkspaceStore } from '@/stores/workspace-store'
+const copy = useCopyLink(),
+  ws = useWorkspaceStore()
 import { ref } from 'vue'
 import { useWorkflows } from './workspace'
 import SidebarSourceSection from '../sidebar/source/SidebarSourceSection.vue'
@@ -32,6 +36,13 @@ const flows = useWorkflows(),
         >
           <i class="ti ti-route opacity-60" /><span class="truncate">{{ item.name }}</span>
         </button>
+        <button
+          v-if="ws.currentProjectId"
+          title="Copy StarQuery link"
+          aria-label="Copy workflow link"
+          class="ti ti-link p-1 opacity-65"
+          @click="copy({ kind: 'workflow', project: ws.currentProjectId, name: item.id })"
+        />
         <button
           :aria-label="'Run ' + item.name"
           title="Review and run"

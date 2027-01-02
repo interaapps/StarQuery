@@ -106,6 +106,9 @@ function onEditorKeydown(event: KeyboardEvent) {
 
 <template>
   <GenericQueryView
+    compact
+    :editor-initial-height="104"
+    :logs-initially-visible="false"
     :source-name="props.data.sourceName"
     console-label="Redis Console"
     run-button-label="Run command"
@@ -125,10 +128,9 @@ function onEditorKeydown(event: KeyboardEvent) {
     @run="runCommand"
   >
     <template #editor="{ height }">
-      <div class="px-3 py-3 h-full">
+      <div class="px-2 py-1 h-full">
         <Textarea
           v-model="command"
-          auto-resize
           fluid
           class="h-full w-full mono text-sm"
           :style="{ minHeight: height, height }"

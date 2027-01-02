@@ -18,6 +18,7 @@ import type { SQLTableColumn, SQLTableRowDraft } from '@/types/sql'
 
 const props = withDefaults(
   defineProps<{
+    compact?: boolean
     paging?: boolean
     sourceName: string
     dialect?: string
@@ -164,6 +165,7 @@ function changeSelectedResultPageSize(value: number) {
 <template>
   <div class="query-view flex flex-col h-full">
     <div
+      v-if="!compact"
       class="query-toolbar border-b app-border flex flex-wrap items-center justify-between px-3 py-2"
     >
       <slot name="header-title">
@@ -203,7 +205,10 @@ function changeSelectedResultPageSize(value: number) {
       body-class="overflow-hidden relative"
     >
       <template #title>
-        <slot name="editor-title">
+        <span v-if="compact" class="text-xs mono truncate"
+          >{{ sourceName }} · {{ consoleLabel }}</span
+        >
+        <slot v-else name="editor-title">
           <span class="text-xs uppercase tracking-[0.16em] opacity-60 mono">{{ editorTitle }}</span>
         </slot>
       </template>
@@ -214,6 +219,15 @@ function changeSelectedResultPageSize(value: number) {
 
       <template #actions>
         <slot name="editor-actions" />
+        <Button
+          v-if="compact && showRunButton"
+          icon="ti ti-player-play"
+          :label="runButtonLabel"
+          :loading="isRunning"
+          :disabled="runButtonDisabled"
+          size="small"
+          @click="emitRun"
+        />
       </template>
 
       <template #default>
@@ -225,7 +239,7 @@ function changeSelectedResultPageSize(value: number) {
       v-if="editorVisible && !mobile"
       v-model:height="editorHeight"
       direction="vertical"
-      :min-height="180"
+      :min-height="compact ? 64 : 180"
       :max-height="680"
       class="border-b app-border"
     />
@@ -366,8 +380,8 @@ function changeSelectedResultPageSize(value: number) {
           :entries="logs"
           :empty-message="emptyLogMessage"
           expanded-class="border-t app-border shrink-0"
-          collapsed-class="border-t app-border px-3 py-2 flex items-center justify-between shrink-0"
-          panel-class="h-[12rem]"
+          collapsed-class="border-t app-border px-3 py-0 flex items-center justify-between shrink-0"
+          panel-class="h-[8rem]"
         />
       </div>
     </div>

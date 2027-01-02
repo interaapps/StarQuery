@@ -12,7 +12,7 @@ import type { Row } from '../analysis/result-data'
 import JsonTree from '../analysis/JsonTree.vue'
 import { format, metric, type Widget } from './model'
 import { empty, useRuntime } from './runtime'
-import { useWorkflows, makeStep } from '../workflows/workspace'
+import { useWorkflows, makeStep, makeHttpStep } from '../workflows/workspace'
 import ActionButtons from '../workflows/ActionButtons.vue'
 import type { RowAction } from '../../../../types/workflows.mts'
 import WidgetCards from './WidgetCards.vue'
@@ -50,7 +50,20 @@ const creating = ref(false)
 const source = computed(() => rt.source(w.value))
 const request = computed(() => {
   const { source, table, sort, desc, mode, limit, saved, sql } = w.value
-  return JSON.stringify([source, table, sort, desc, mode, limit, saved, sql])
+  return JSON.stringify([
+    source,
+    table,
+    sort,
+    desc,
+    mode,
+    limit,
+    saved,
+    sql,
+    w.value.httpVariables,
+    w.value.to,
+    w.value.link,
+    w.value.from,
+  ])
 })
 watch([request, () => rt.relationship(w.value)], () => {
   rt.pages.value[w.value.id] = 1
@@ -61,7 +74,10 @@ watch(
     number,
     rt.refresh,
     source,
-    () => (sql.value ? rt.parameter(w.value) : rt.relationship(w.value)),
+    () =>
+      sql.value || (source.value?.type === 'http' && !!w.value.to && w.value.kind !== 'button')
+        ? rt.parameter(w.value)
+        : rt.relationship(w.value),
   ],
   async (_, __, cleanup) => {
     const item = w.value
@@ -226,10 +242,25 @@ function runAction(action?: RowAction, row?: Row) {
     if (!row) return rt.notify(new Error('Select a record first.'))
   }
   if (action && row) select(row)
-  const definition =
+  let definition =
     action?.kind === 'sql'
       ? { name: action.label, description: '', steps: [makeStep('sql', action.source, action.sql)] }
       : undefined
+  if (action?.kind === 'http' || (!action && widget.action === 'http')) {
+    try {
+      const step = action
+        ? makeHttpStep(
+            flows.sources.find((s) => s.id === action.source),
+            action.endpointId,
+            {},
+            action.columns,
+          )
+        : makeHttpStep(source.value, widget.table, widget.httpVariables, widget.workflowColumns)
+      definition = { name: step.name, description: '', steps: [step] }
+    } catch (e) {
+      return rt.notify(e)
+    }
+  }
   const snapshot = JSON.stringify(widget)
   flows.run = {
     definition,
@@ -252,7 +283,7 @@ function runAction(action?: RowAction, row?: Row) {
 }
 function clickButton() {
   const b = w.value
-  if (b.action === 'workflow') return runAction()
+  if (b.action === 'workflow' || b.action === 'http') return runAction()
   if (b.confirm && b.action !== 'set')
     confirm.require({
       header: b.title,

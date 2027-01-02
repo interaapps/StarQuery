@@ -100,6 +100,12 @@ test('SQL readers can page through rows while raw expressions and mutations requ
     body: JSON.stringify(body),
   })
 
+  const health = await request('GET', '/health')
+  assert.equal(health.status, 200)
+  const { status, latencyMs } = await health.json() as { status: string; latencyMs: number }
+  assert.equal(status, 'online')
+  assert.ok(latencyMs >= 0)
+  assert.equal((await fetch(base + '/health')).status, 401)
   const page = await request('GET', '/tables/items/rows?page=2&pageSize=1')
   assert.equal(page.status, 200)
   assert.partialDeepStrictEqual(await page.json(), { rows: [{ id: 2 }] })

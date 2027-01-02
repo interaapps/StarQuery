@@ -59,7 +59,7 @@ const presets = [
     'chart',
     'Visualize data',
     'chart-bar',
-    'Create an interactive chart and explain the main pattern in',
+    'Use render_chart to show a standalone interactive chart in chat for',
   ],
   ['sql', 'Draft SQL', 'file-type-sql', 'Draft SQL without executing it for'],
   [
@@ -97,7 +97,7 @@ const presets = [
     'dashboard',
     'Create an interface',
     'layout-dashboard',
-    'Create a StarQuery dashboard with linked filters, KPIs and charts for',
+    'Use create_interface to save a native StarQuery dashboard draft with linked filters, KPIs and charts for',
   ],
   ['explain', 'Explain a result', 'bulb', 'Explain this result and any limitations of the sample:'],
 ]

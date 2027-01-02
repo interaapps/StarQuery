@@ -4,6 +4,8 @@ import type { Relation } from './relations'
 export const relationKey: InjectionKey<
   ComputedRef<{
     links: Relation[]
+    related: Relation[]
+    keys: string[]
     data: SQLTableTabData
     schema?: string
     canRun: boolean

@@ -11,6 +11,7 @@ export type DataSourceType =
   | "clickhouse"
   | "oracle"
   | "mongodb"
+  | "http"
   | "redis"
   | "convex"
   | "cassandra"
@@ -44,6 +45,7 @@ export type DataSourceDefinition = {
 };
 
 export type DataSourceConfig =
+  | import('../../../types/http.mts').HttpConfig
   | {
       host: string;
       port: number;

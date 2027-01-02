@@ -78,6 +78,7 @@ const tones = {
   Logic: '#a778ec',
   Transform: '#16a58c',
   MongoDB: '#29a66e',
+  HTTP: '#178caa',
   Convex: '#e18043',
   Redis: '#e66565',
   Elasticsearch: '#359bc8',

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EndpointSelect from '@/datasources/http/EndpointSelect.vue'
+import { httpInputs, isRead, type HttpConfig } from '../../../../types/http.mts'
 import { computed, ref, watch } from 'vue'
 import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
@@ -27,6 +29,14 @@ const workspace = useWorkspaceStore()
 const { sources, findSource } = useColumnRelations()
 const source = computed(() => link.value && findSource(link.value))
 const kind = computed(() => source.value && relationKind(source.value.type))
+const http = computed(() =>
+  source.value?.type === 'http' ? (source.value.config as HttpConfig) : undefined,
+)
+const endpoints = computed(() => http.value?.endpoints.filter((e) => isRead(e.method)) ?? [])
+const inputs = computed(() => {
+  const ep = endpoints.value.find((e) => e.id === link.value?.target)
+  return ep && http.value ? httpInputs(http.value, ep).map((v) => v.name) : []
+})
 const tables = ref<string[]>([])
 const fields = ref<string[]>([])
 const error = ref('')
@@ -233,6 +243,24 @@ function selectTable(name: string) {
           :disabled="!table"
           @change="error = ''"
         />
+      </template>
+      <template v-else-if="kind === 'http'">
+        <EndpointSelect
+          filter
+          :model-value="link.target || undefined"
+          @update:model-value="selectTable"
+          :endpoints="endpoints"
+          placeholder="Endpoint"
+        />
+        <Select
+          size="small"
+          filter
+          v-model="link.field"
+          :options="inputs"
+          aria-label="HTTP variable"
+          placeholder="Variable"
+        />
+        <small>Opens the request with this value filled in. Choose Send to execute it.</small>
       </template>
       <template v-else-if="templated">
         <div class="flex items-center justify-between">

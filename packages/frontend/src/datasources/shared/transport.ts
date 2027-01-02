@@ -1,4 +1,8 @@
-import { deepMergeRecords, isPlainObjectRecord, setValueAtPath } from '@/datasources/shared/object-path'
+import {
+  deepMergeRecords,
+  isPlainObjectRecord,
+  setValueAtPath,
+} from '@/datasources/shared/object-path'
 
 export type TlsMode = 'disable' | 'require' | 'verify-ca' | 'verify-full'
 export type SshAuthMethod = 'password' | 'privateKey'
@@ -55,10 +59,7 @@ export function createDefaultSshTunnelConfig(): SshTunnelConfig {
   }
 }
 
-export function getTransportSecretFields(input: {
-  ssh?: boolean
-  tls?: boolean
-}) {
+export function getTransportSecretFields(input: { ssh?: boolean; tls?: boolean }) {
   return [
     ...(input.ssh ? ['ssh.password', 'ssh.privateKey', 'ssh.passphrase'] : []),
     ...(input.tls ? ['tls.clientKeyPem', 'tls.clientKeyPassphrase'] : []),
@@ -108,7 +109,7 @@ export function hydrateTransportConfig(
   return nextConfig
 }
 
-export function canSubmitTransportConfig(input: {
+export function transportIssue(input: {
   config: Record<string, unknown>
   redactedSecretFields: string[]
 }) {
@@ -117,7 +118,7 @@ export function canSubmitTransportConfig(input: {
     : null
 
   if (!sshConfig || sshConfig.enabled !== true) {
-    return true
+    return
   }
 
   const authMethod = sshConfig.authMethod === 'privateKey' ? 'privateKey' : 'password'
@@ -128,14 +129,16 @@ export function canSubmitTransportConfig(input: {
     String(sshConfig.privateKey ?? '').trim().length > 0 ||
     input.redactedSecretFields.includes('ssh.privateKey')
 
-  return Boolean(
-    String(sshConfig.host ?? '').trim() &&
-      Number(sshConfig.port ?? 0) > 0 &&
-      String(sshConfig.username ?? '').trim() &&
-      (authMethod === 'password' ? hasPassword : hasPrivateKey) &&
-      (sshConfig.remotePort === undefined ||
-        sshConfig.remotePort === null ||
-        sshConfig.remotePort === '' ||
-        Number(sshConfig.remotePort) > 0),
+  if (!String(sshConfig.host ?? '').trim()) return { message: 'Enter the SSH host.' }
+  if (!(Number(sshConfig.port) > 0)) return { message: 'Enter a valid SSH port.' }
+  if (!String(sshConfig.username ?? '').trim()) return { message: 'Enter the SSH username.' }
+  if (authMethod === 'password' && !hasPassword) return { message: 'Enter the SSH password.' }
+  if (authMethod === 'privateKey' && !hasPrivateKey)
+    return { message: 'Enter the SSH private key.' }
+  if (
+    sshConfig.remotePort != null &&
+    sshConfig.remotePort !== '' &&
+    !(Number(sshConfig.remotePort) > 0)
   )
+    return { message: 'Enter a valid remote SSH port.' }
 }

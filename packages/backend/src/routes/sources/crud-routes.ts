@@ -8,10 +8,11 @@ import {
   isDataSourceAvailable,
   isKnownDataSourceType,
 } from '../../datasources/definitions.ts'
+import { HttpConfigError } from '../../datasources/http/index.ts'
 import { normalizeDataSourceConfig } from '../../datasources/config.ts'
 import type { DataSourceRecord } from '../../meta/types.ts'
 import { mergeDataSourceConfig, sanitizeDataSourceRecord } from '../../datasources/shared/secrets.ts'
-import { isUniqueConstraintError, sendSourceError } from '../source-route-errors.ts'
+import { sendSourceSaveError } from '../source-route-errors.ts'
 import { canViewSource, requireProject, requireSource } from './shared.ts'
 
 export function registerSourceCrudRoutes(app: Express, context: AppContext) {
@@ -75,14 +76,8 @@ export function registerSourceCrudRoutes(app: Express, context: AppContext) {
 
       res.status(201).json(sanitizeDataSourceRecord(source))
     } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        res.status(409).json({
-          error: `A datasource named ${name.trim()} already exists in this workspace.`,
-        })
-        return
-      }
-
-      sendSourceError(res, error, 'The datasource could not be created', 500)
+      if (error instanceof HttpConfigError) return res.status(400).json({ error: error.message })
+      sendSourceSaveError(res, error, name.trim())
     }
   })
 
@@ -126,14 +121,8 @@ export function registerSourceCrudRoutes(app: Express, context: AppContext) {
 
       res.json(sanitizeDataSourceRecord(updated))
     } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        res.status(409).json({
-          error: `A datasource named ${(name?.trim() || source.name).trim()} already exists in this workspace.`,
-        })
-        return
-      }
-
-      sendSourceError(res, error, 'The datasource could not be updated', 500)
+      if (error instanceof HttpConfigError) return res.status(400).json({ error: error.message })
+      sendSourceSaveError(res, error, (name?.trim() || source.name).trim())
     }
   })
 

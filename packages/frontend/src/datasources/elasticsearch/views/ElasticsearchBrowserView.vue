@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { resourceTableKey } from '@/components/table/use-column-relations'
 import { useMobileLayout } from '@/composables/useMobileLayout'
 import IndexTools from './IndexTools.vue'
 import DocumentList from '@/components/analysis/DocumentList.vue'
 import ResultTools from '@/components/analysis/ResultTools.vue'
 import { confirmProduction } from '@/services/production'
 
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, provide, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import Message from 'primevue/message'
@@ -76,7 +77,7 @@ const size = ref(10)
 const trackTotalHits = ref(true)
 const logs = ref<SQLActivityEntry[]>([])
 const logsVisible = ref(false)
-const logsHeight = ref(160)
+const logsHeight = ref(120)
 const editorVisible = ref(true)
 const resultsVisible = ref(true)
 const requestPlaceholder = `{
@@ -420,6 +421,10 @@ watch(
   () => hasPendingChanges.value,
   (value) => emit('dirty', value),
 )
+provide(
+  resourceTableKey,
+  computed(() => ({ ...props.data, tableName: selectedIndex.value })),
+)
 </script>
 
 <template>
@@ -429,42 +434,6 @@ watch(
     </Message>
 
     <div class="document-browser min-h-0 flex flex-1 flex-col overflow-hidden">
-      <div class="border-b app-border px-3 py-2 flex items-center justify-between gap-3">
-        <div class="min-w-0 space-y-0.5">
-          <div class="text-xs uppercase tracking-[0.16em] opacity-55 mono truncate">Elasticsearch</div>
-          <div class="truncate text-sm">
-            {{ selectedIndex || 'No index selected' }}
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <IndexTools
-            v-if="selectedIndex && canSearch"
-            :key="selectedIndex"
-            :data="data"
-            :index="selectedIndex"
-            :body="requestBody"
-            @apply="applyFilters"
-          />
-          <Button
-            size="small"
-            icon="ti ti-refresh"
-            text
-            severity="secondary"
-            :disabled="!hasSelectedIndex || isSaving"
-            @click="runSearchForIndex()"
-          />
-          <Button
-            :icon="`ti ti-player-play ${isRunningSearch ? 'animate-pulse' : ''}`"
-            label="Run"
-            size="small"
-            :loading="isRunningSearch"
-            :disabled="!selectedIndex || !canSearch || isSaving"
-            @click="runSearchForIndex()"
-          />
-        </div>
-      </div>
-
       <Message v-if="!hasSelectedIndex" severity="secondary" :closable="false" class="m-3 mb-0">
         Select an index from the sidebar to query it here.
       </Message>
@@ -477,7 +446,8 @@ watch(
           body-class="border-t app-border"
         >
           <template #title>
-            <span class="text-xs uppercase tracking-[0.16em] opacity-60 mono">Request Body</span>
+            <span class="truncate text-sm mono" :title="selectedIndex">{{ selectedIndex }}</span
+            ><span class="text-xs opacity-55">Request body</span>
           </template>
 
           <template #actions>
@@ -496,6 +466,22 @@ watch(
               severity="secondary"
               size="small"
               @click="resetRequestBody"
+            />
+            <IndexTools
+              v-if="selectedIndex && canSearch"
+              :key="selectedIndex"
+              :data="data"
+              :index="selectedIndex"
+              :body="requestBody"
+              @apply="applyFilters"
+            />
+            <Button
+              :icon="`ti ti-player-play ${isRunningSearch ? 'animate-pulse' : ''}`"
+              label="Run"
+              size="small"
+              :loading="isRunningSearch"
+              :disabled="!selectedIndex || !canSearch || isSaving"
+              @click="runSearchForIndex()"
             />
           </template>
           <template #default>
@@ -649,7 +635,11 @@ watch(
           </div>
           <div
             v-if="result"
-            :class="mobile ? 'page-controls' : 'pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]'"
+            :class="
+              mobile
+                ? 'page-controls'
+                : 'pointer-events-none absolute bottom-6 left-[50%] translate-x-[-50%]'
+            "
           >
             <div class="pointer-events-auto">
               <DataPaginationBar
@@ -679,6 +669,7 @@ watch(
         <CollapsiblePanel
           v-if="logs.length"
           v-model:expanded="logsVisible"
+          header-class="!py-0 [&_.p-button]:!size-6 [&_.p-button]:!p-0"
           root-class="border-t app-border shrink-0"
           body-class="border-t app-border"
         >

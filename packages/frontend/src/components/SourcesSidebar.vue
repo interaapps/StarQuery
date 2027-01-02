@@ -4,7 +4,7 @@ import { useMobileLayout } from '@/composables/useMobileLayout'
 import Button from 'primevue/button'
 import Menu from 'primevue/menu'
 import { canCreateInterface, openInterface } from '@/components/interfaces/navigation'
-import { useOpenCommandPalette } from '@/services/workspace-actions'
+import { zen, useOpenCommandPalette } from '@/services/workspace-actions'
 import { useWorkflows } from '@/components/workflows/workspace'
 import WorkflowSidebar from '@/components/workflows/WorkflowSidebar.vue'
 import InterfaceSidebar from '@/components/interfaces/InterfaceSidebar.vue'
@@ -13,12 +13,9 @@ import SidebarResourceSource from '@/components/sidebar/SidebarResourceSource.vu
 import SidebarSQLSource from '@/components/sidebar/SidebarSQLSource.vue'
 import CreateDataSourceDialog from '@/components/sidebar/CreateDataSourceDialog.vue'
 import { isSqlDataSource } from '@/datasources/registry'
-import { getErrorMessage } from '@/services/error-message'
 import { dataSourceConfigPermissionTargets } from '@/services/permissions'
 import { useAuthStore } from '@/stores/auth-store.ts'
-import { useToast } from 'primevue/usetoast'
 import { useWorkspaceStore } from '@/stores/workspace-store.ts'
-import type { DataSourceType } from '@/types/sql'
 import type { DataSourceRecord } from '@/types/workspace'
 
 defineProps<{ canCreateProject: boolean }>()
@@ -30,7 +27,6 @@ const shortcut = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const sidebarWidth = defineModel<number>('sidebarWidth')
 const workspaceStore = useWorkspaceStore()
 const authStore = useAuthStore()
-const toast = useToast()
 
 const createDialogVisible = ref(false)
 const editDialogVisible = ref(false)
@@ -81,62 +77,11 @@ const openEditDialog = (source: DataSourceRecord) => {
   editingSource.value = source
   editDialogVisible.value = true
 }
-
-const createDataSource = async (payload: {
-  name: string
-  type: DataSourceType
-  config: Record<string, unknown>
-}) => {
-  try {
-    await workspaceStore.createDataSource(payload)
-    createDialogVisible.value = false
-    toast.add({
-      severity: 'success',
-      summary: 'Datasource created',
-      detail: `${payload.name} is ready`,
-      life: 2200,
-    })
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: 'Datasource creation failed',
-      detail: getErrorMessage(error, 'The datasource could not be created'),
-      life: 3200,
-    })
-  }
-}
-
-const updateDataSource = async (
-  sourceId: string,
-  payload: {
-    name: string
-    type: DataSourceType
-    config: Record<string, unknown>
-  },
-) => {
-  try {
-    await workspaceStore.updateDataSource(sourceId, payload)
-    toast.add({
-      severity: 'success',
-      summary: 'Datasource updated',
-      detail: `${payload.name} was saved`,
-      life: 2200,
-    })
-    editDialogVisible.value = false
-    editingSource.value = null
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: 'Datasource update failed',
-      detail: getErrorMessage(error, 'The datasource could not be updated'),
-      life: 3200,
-    })
-  }
-}
 </script>
 
 <template>
   <div
+    id="source-explorer"
     class="source-explorer border-r app-border px-0.5 relative h-full min-h-0 flex flex-col sidenav-elements"
   >
     <div class="explorer-header region-drag flex h-9 shrink-0 items-center gap-0.5 px-1">
@@ -144,6 +89,19 @@ const updateDataSource = async (
       <span v-else class="min-w-0 flex-1 truncate px-1.5 text-sm opacity-45 select-none">
         {{ workspaceStore.currentProject?.name || 'No project selected' }}
       </span>
+      <Button
+        v-if="!mobile && $route.name === 'home'"
+        class="region-no-drag size-7 shrink-0 p-0"
+        severity="secondary"
+        text
+        size="small"
+        icon="ti ti-layout-sidebar-left-collapse text-base"
+        aria-label="Collapse sidebar"
+        aria-expanded="true"
+        aria-controls="source-explorer"
+        v-tooltip.bottom="'Collapse sidebar · Zen mode · Ctrl/⌘ Shift J'"
+        @click="zen = true"
+      />
       <Button
         class="region-no-drag size-7 shrink-0 p-0"
         severity="secondary"
@@ -230,7 +188,7 @@ const updateDataSource = async (
       class="absolute right-[-0.3rem] top-0"
     />
 
-    <CreateDataSourceDialog v-model:visible="createDialogVisible" @submit="createDataSource" />
+    <CreateDataSourceDialog v-model:visible="createDialogVisible" />
     <CreateDataSourceDialog
       v-model:visible="editDialogVisible"
       :source="editingSource"
@@ -239,7 +197,6 @@ const updateDataSource = async (
           if (!nextVisible) editingSource = null
         }
       "
-      @submit="(payload) => editingSource && updateDataSource(editingSource.id, payload)"
     />
   </div>
 </template>

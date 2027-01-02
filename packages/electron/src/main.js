@@ -39,6 +39,28 @@ const desktopToken = randomBytes(32).toString('hex');
 let resetAgent;
 let attachUpdates;
 let isQuitting = false;
+let pendingLink;
+let linkWindow;
+function deliverLink(uri) {
+  if (typeof uri !== 'string' || uri.length > 8192 || !uri.startsWith('starquery://open/')) return;
+  if (!linkWindow || linkWindow.isDestroyed()) {
+    pendingLink = uri;
+    return;
+  }
+  pendingLink = undefined;
+  if (linkWindow.isMinimized()) linkWindow.restore();
+  linkWindow.show();
+  linkWindow.focus();
+  linkWindow.webContents.send('starquery:link', uri);
+}
+const primary = !app.isPackaged || app.requestSingleInstanceLock();
+if (!primary) app.quit();
+app.on('open-url', (event, url) => { event.preventDefault(); deliverLink(url); });
+app.on('second-instance', (_event, argv) => {
+  deliverLink(argv.find(arg => arg.startsWith('starquery://open/')));
+  linkWindow?.focus();
+});
+deliverLink(process.argv.find(arg => arg.startsWith('starquery://open/')));
 
 const readDesktopConfig = () => {
   const filePath = getDesktopConfigPath();
@@ -128,6 +150,17 @@ const createWindow = async () => {
       ? url.origin === new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
       : url.href.split('#')[0] === pathToFileURL(entry).href;
   };
+  const linksReady = (event) => {
+    if (!trusted(event.senderFrame)) return;
+    linkWindow = mainWindow;
+    deliverLink(pendingLink);
+  };
+  ipcMain.on('starquery:links:ready', linksReady);
+  mainWindow.webContents.on('did-start-loading', () => { linkWindow = undefined; });
+  mainWindow.on('closed', () => {
+    ipcMain.off('starquery:links:ready', linksReady);
+    linkWindow = undefined;
+  });
   resetAgent = attachAgent(mainWindow, trusted);
   attachUpdates(mainWindow, trusted, stopServices);
   // Only the app's own renderer can reach the unauthenticated local workspace.
@@ -165,7 +198,8 @@ const createWindow = async () => {
 };
 
 app.whenReady().then(async () => {
-  if (started) return;
+  if (started || !primary) return;
+  if (app.isPackaged) app.setAsDefaultProtocolClient('starquery');
   attachUpdates = desktopUpdates(__STARQUERY_RELEASE__);
   if (process.platform === 'darwin') {
     app.dock.setIcon(nativeImage.createFromPath(getMacAppIconPath()));

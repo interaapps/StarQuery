@@ -9,6 +9,7 @@ export type DataSourceType =
   | 'clickhouse'
   | 'oracle'
   | 'mongodb'
+  | 'http'
   | 'redis'
   | 'convex'
   | 'cassandra'

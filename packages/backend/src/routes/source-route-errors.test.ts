@@ -23,6 +23,20 @@ test('detects SQLite unique constraint errors', () => {
   )
 })
 
+test('recognizes wrapped driver errors without matching query parameters', () => {
+  assert.ok(isUniqueConstraintError(new Error('Failed query', { cause: { code: 'ER_DUP_ENTRY' } })))
+  assert.ok(
+    isUniqueConstraintError({ cause: { cause: { code: 'ERR_SQLITE_ERROR', errcode: 2067 } } }),
+  )
+  assert.equal(
+    isUniqueConstraintError({
+      message: 'params: duplicate entry',
+      cause: { code: 'ER_NO_REFERENCED_ROW_2', sqlState: '23000' },
+    }),
+    false,
+  )
+})
+
 test('does not classify unrelated errors as unique conflicts', () => {
   assert.equal(
     isUniqueConstraintError({

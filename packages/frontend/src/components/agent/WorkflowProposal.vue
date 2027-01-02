@@ -5,6 +5,7 @@ import type { WorkflowProposal } from '../../../../types/agent.mts'
 import { blocks, writes } from '../../../../types/flow-blocks.mts'
 import { tests, type Step } from '../../../../types/workflows.mts'
 import { useAgentStore } from '@/stores/agent-store'
+import { stepTarget } from '../workflows/resource-step'
 import { icons, useWorkflows } from '../workflows/workspace'
 import HighlightedCode from './HighlightedCode.vue'
 const props = defineProps<{ block: WorkflowProposal }>()
@@ -26,7 +27,10 @@ function name(id: string) {
 }
 function details(s: Step) {
   const p = s.predicate
-  if (!p) return [blocks[s.kind][0], s.op, s.query, s.payload].filter(Boolean).join(' · ')
+  if (!p)
+    return [blocks[s.kind][0], s.op, stepTarget(s, flows.sources), s.payload]
+      .filter(Boolean)
+      .join(' · ')
   return [p.field, tests[p.test], p.value].join(' ')
 }
 function status(s: Step) {

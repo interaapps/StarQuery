@@ -34,16 +34,12 @@ const levelClass: Record<SQLActivityEntry['level'], string> = {
 
 <template>
   <section
-    class="overflow-hidden"
-    :class="
-      flat
-        ? 'rounded-none border-0'
-        : 'rounded-2xl border app-border'
-    "
+    class="overflow-hidden flex flex-col"
+    :class="flat ? 'rounded-none border-0' : 'rounded-2xl border app-border'"
   >
     <div
       v-if="!hideHeader"
-      class="px-3 py-2 border-b app-border flex items-center justify-between"
+      class="shrink-0 px-3 py-0 border-b app-border flex items-center justify-between"
     >
       <SectionLabel :text="title || 'Logs'" class="opacity-60" />
       <div class="flex items-center gap-2">
@@ -54,7 +50,7 @@ const levelClass: Record<SQLActivityEntry['level'], string> = {
       </div>
     </div>
 
-    <div class="bg-neutral-950 text-neutral-100 mono text-xs h-full overflow-auto">
+    <div class="bg-neutral-950 text-neutral-100 mono text-xs flex-1 min-h-0 overflow-auto">
       <div v-if="entries.length" class="divide-y divide-white/6">
         <div v-for="entry in entries" :key="entry.id" class="px-3 py-2 flex items-start gap-3">
           <span v-if="entry.statement" class="opacity-40 shrink-0">#{{ entry.statement }}</span>

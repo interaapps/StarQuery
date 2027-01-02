@@ -2,6 +2,11 @@
 import { computed, ref } from 'vue'
 import { useMobileLayout } from '@/composables/useMobileLayout'
 import Button from 'primevue/button'
+import { followed, explore } from '@/services/entities'
+import { linkForTab, useCopyLink } from '@/services/link-actions'
+import { isElectronDesktop } from '@/services/desktop-config'
+import { zen } from '@/services/workspace-actions'
+import ConnectionHealth from './ConnectionHealth.vue'
 import TabStrip from '@/components/common/TabStrip.vue'
 import { isSqlQueryTab, type WorkspaceTab } from '@/types/tabs'
 import { useAuthStore } from '@/stores/auth-store.ts'
@@ -21,6 +26,12 @@ const tabsStore = useTabsStore()
 const currentTab = defineModel<number>('currentTab', { required: true })
 
 const workspaceStore = useWorkspaceStore()
+const showConnectionHealth = computed(() => {
+  const server = workspaceStore.currentServer
+  return (
+    !mobile.value && server && !(isElectronDesktop() && workspaceStore.isBuiltInLocalServer(server))
+  )
+})
 
 const authStore = useAuthStore()
 const props = defineProps<{
@@ -49,12 +60,22 @@ function getTabIcon(tab: WorkspaceTab) {
   }[tab.type]
 }
 
+const copyLink = useCopyLink()
+function copyAction(tab: WorkspaceTab) {
+  const target = linkForTab(tab)
+  return target
+    ? () => {
+        void copyLink(target)
+      }
+    : undefined
+}
 const userPopover = ref()
 const tabItems = computed(() =>
   props.tabs.map((tab) => ({
     id: tab.id,
     label: tab.name,
     pinned: tab.pinned,
+    copyLink: copyAction(tab),
     icon: getTabIcon(tab),
     dirty: tab.dirty,
     environment: environment(tab.data),
@@ -104,7 +125,10 @@ const logout = async () => {
 </script>
 
 <template>
-  <div class="workspace-tabs app-border flex min-w-0" :class="props.tabs.length ? 'border-b' : ''">
+  <div
+    class="workspace-tabs app-border flex min-w-0 shrink-0"
+    :class="{ 'border-b': props.tabs.length, 'sidebar-collapsed': zen }"
+  >
     <template v-if="mobile">
       <Button
         v-if="tabs.length"
@@ -119,6 +143,19 @@ const logout = async () => {
         <img src="@/assets/logo.svg" alt="" class="size-8" />StarQuery
       </div>
     </template>
+    <Button
+      v-else-if="zen"
+      class="region-no-drag mx-1 h-6 w-7 shrink-0 self-center p-0"
+      severity="secondary"
+      text
+      size="small"
+      icon="ti ti-layout-sidebar-left-expand text-base"
+      aria-label="Expand sidebar"
+      aria-expanded="false"
+      aria-controls="source-explorer"
+      v-tooltip.bottom="'Show sidebar · Exit Zen mode · Esc'"
+      @click="zen = false"
+    />
     <TabStrip
       v-model:current-tab="currentTab"
       :tabs="tabItems"
@@ -133,15 +170,25 @@ const logout = async () => {
       @close-tabs-to-right="emit('closeTabsToRight', $event)"
     />
     <div
-      v-if="agent.available || tabs.length > 1 || authStore.status.enabled"
+      v-if="followed || agent.available || tabs.length || authStore.status.enabled"
       class="region-no-drag flex justify-end items-center px-1 gap-0.5 shrink-0"
     >
+      <ConnectionHealth v-if="showConnectionHealth" />
+      <Button
+        v-if="followed"
+        class="h-6 py-0"
+        icon="ti ti-focus-2"
+        text
+        size="small"
+        :label="mobile ? undefined : 'Follow ID'"
+        aria-label="Show followed entity"
+        @click="explore(followed)"
+      />
       <Button
         v-if="agent.available"
         size="small"
-        class="h-7 px-2 py-0"
+        class="h-6 w-7 p-0"
         icon="ti ti-sparkles"
-        label="Agent"
         aria-label="Open agent"
         text
         :severity="agent.sidebar || agent.anyRunning || agent.inTab ? 'primary' : 'secondary'"
@@ -177,7 +224,7 @@ const logout = async () => {
           v-else
           label="Login"
           size="small"
-          class="h-7 px-2 py-0"
+          class="size-7 p-0"
           as="router-link"
           :to="{ name: authStore.requiresOnboarding ? 'onboarding' : 'login' }"
         />

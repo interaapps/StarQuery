@@ -9,6 +9,8 @@ import { columnScope, languages, type ColumnSetting } from './column-settings'
 import { display } from '@/components/analysis/result-data'
 import { displayRow, preferences, sensitive, accountScope } from '@/services/preferences'
 import { useAuthStore } from '@/stores/auth-store'
+import { useCopyLink } from '@/services/link-actions'
+import { explore, followed, entity } from '@/services/entities'
 import { openSql } from '@/services/workspace-actions'
 import { agentSourceKey, selectionAttachment } from '@/services/agent-context'
 import { useAgentStore } from '@/stores/agent-store'
@@ -19,6 +21,9 @@ import type { Snapshot } from '@/components/analysis/result-data'
 import { defineAsyncComponent, inject, shallowRef } from 'vue'
 import { numericInput } from '@/datasources/shared-sql/table-draft'
 import { copyContent, copyFormats } from '@/services/data-export'
+import Dialog from 'primevue/dialog'
+import Button from 'primevue/button'
+import { fakeRows } from './fake-rows'
 import SpreadsheetPaste from './SpreadsheetPaste.vue'
 import { relationKey } from '@/datasources/shared-sql/relation-context'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
@@ -749,7 +754,11 @@ const duplicateSelectedRows = () => {
 const deleteSelectedRows = () => {
   if (!props.canEdit || !selectedRowIndexes.value.length) return
   if (props.insertOnly && selectedRowIndexes.value.some((index) => rows.value[index]?.original)) {
-    toast.add({ severity: 'warn', summary: 'Deleting saved rows requires a primary key.', life: 3000 })
+    toast.add({
+      severity: 'warn',
+      summary: 'Deleting saved rows requires a primary key.',
+      life: 3000,
+    })
     return
   }
   finishPendingEdit()
@@ -983,6 +992,49 @@ const startDragAutoScroll = () => {
 }
 
 const inspector = ref<{ column: string; row: Record<string, unknown>; value: unknown }>()
+const copyLink = useCopyLink()
+const linkKeys = computed(() => {
+  const cell = contextCell.value ?? focusCell.value
+  const row = cell && rows.value[cell.row]
+  const keys = context?.value.keys
+  if (
+    !keys?.length ||
+    !row?.original ||
+    keys.some(
+      (k) => sensitive(k) || !['string', 'number', 'boolean'].includes(typeof row.original?.[k]),
+    )
+  )
+    return
+  return keys.map((k) => [k, row.original![k]] as [string, string | boolean | number])
+})
+function copyRowLink() {
+  const data = context?.value.data
+  if (data && linkKeys.value)
+    void copyLink({
+      kind: 'table',
+      project: data.projectId,
+      source: data.sourceId,
+      name: data.tableName,
+      keys: linkKeys.value,
+    })
+}
+function exploreRow(follow = false) {
+  const cell = contextCell.value ?? focusCell.value
+  if (!cell) return
+  const column = columns.value[cell.column]?.field
+  const row = rows.value[cell.row]
+  if (!column || !row) return
+  explore({
+    data: table?.value,
+    column,
+    row: displayRow({ ...row.values }),
+    keys: context?.value.keys ?? [],
+    links: context?.value.related ?? [],
+    settings: settings.value,
+    schema: context?.value.schema,
+  })
+  if (follow) followed.value = entity.value
+}
 function inspect(cell: CellPosition | null) {
   if (!cell) return
   const row = rows.value[cell.row]
@@ -1142,6 +1194,23 @@ async function pasteFromClipboard() {
       summary: 'Select the grid and press Ctrl/⌘ V to paste.',
       life: 3000,
     })
+  }
+}
+const fakeDialog = ref(false)
+const fakeCount = ref(5)
+function generateRows() {
+  try {
+    insertRows(
+      fakeRows(
+        allColumns.value,
+        fakeCount.value,
+        rows.value.map((r) => r.values),
+        sensitive,
+      ),
+    )
+    fakeDialog.value = false
+  } catch (e) {
+    toast.add({ severity: 'warn', summary: (e as Error).message, life: 2500 })
   }
 }
 function insertRows(values: Record<string, unknown>[]) {
@@ -1367,6 +1436,21 @@ const contextMenuItems = computed(() => [
         },
       ]
     : []),
+  ...(linkKeys.value
+    ? [{ label: 'Copy StarQuery row link', icon: 'ti ti-link', command: copyRowLink }]
+    : []),
+  {
+    label: 'Explore entity',
+    icon: 'ti ti-hierarchy',
+    disabled: !focusCell.value,
+    command: () => exploreRow(),
+  },
+  {
+    label: 'Follow ID',
+    icon: 'ti ti-focus-2',
+    disabled: !focusCell.value || sensitive(columns.value[focusCell.value.column]?.field ?? ''),
+    command: () => exploreRow(true),
+  },
   {
     label: 'Inspect cell',
     icon: 'ti ti-zoom-in-area',
@@ -1398,12 +1482,14 @@ const contextMenuItems = computed(() => [
     disabled: !selectionRange.value,
     items: copyFormats.map((label) => ({
       label,
-      disabled: label === 'WHERE IN' && selectedColumnIndexes.value.length !== 1,
+      disabled:
+        (label === 'WHERE IN' && selectedColumnIndexes.value.length !== 1) ||
+        (label === 'Base64' && !selectionIsSingleCell.value),
       command: () => void copyAs(label),
     })),
   },
   ...(context && props.canEdit
-    ? [{ label: 'Paste from Excel', icon: 'ti ti-clipboard', command: pasteFromClipboard }]
+    ? [{ label: 'Smart Clipboard · Paste', icon: 'ti ti-clipboard', command: pasteFromClipboard }]
     : []),
   {
     label: 'Set NULL',
@@ -1418,6 +1504,15 @@ const contextMenuItems = computed(() => [
     disabled: !props.canEdit,
     command: addRow,
   },
+  ...(context && props.canEdit
+    ? [
+        {
+          label: 'Generate fake rows',
+          icon: 'ti ti-dice',
+          command: () => (fakeDialog.value = true),
+        },
+      ]
+    : []),
   {
     label: 'Duplicate row(s)',
     icon: 'ti ti-copy-plus',
@@ -1427,7 +1522,9 @@ const contextMenuItems = computed(() => [
   {
     label: 'Delete row(s)',
     icon: 'ti ti-trash',
-    disabled: !props.canEdit || (props.insertOnly && selectedRowIndexes.value.some((i) => rows.value[i]?.original)),
+    disabled:
+      !props.canEdit ||
+      (props.insertOnly && selectedRowIndexes.value.some((i) => rows.value[i]?.original)),
     command: deleteSelectedRows,
   },
   {
@@ -1471,6 +1568,7 @@ watch(
 )
 
 defineExpose({
+  generateFake: () => (fakeDialog.value = true),
   manage,
   importFile: () => sheet.value?.choose(),
   addRow,
@@ -1659,7 +1757,7 @@ defineExpose({
 
                 <div
                   v-else
-                  class="cell-value px-1.5 py-1 min-h-[1.5rem] max-w-full overflow-hidden whitespace-nowrap truncate"
+                  class="cell-value flex items-center px-1.5 py-1 min-h-[1.5rem] max-w-full overflow-hidden whitespace-nowrap"
                   :class="{
                     'text-primary-500/80': row.state === 'new',
                     'text-amber-500/90': row.state === 'modified',
@@ -1670,7 +1768,7 @@ defineExpose({
                       visibleRelations.some((link) => link.columns.includes(column.field)) &&
                       getRowValue(row, column) != null
                     "
-                    class="mr-1 text-primary-500"
+                    class="mr-1 shrink-0 text-primary-500"
                     aria-label="View related record"
                     @mousedown.stop
                     @dblclick.stop
@@ -1680,6 +1778,7 @@ defineExpose({
                   </button>
                   <ColumnLink
                     v-if="byField.get(column.field)?.relation && row.state !== 'deleted'"
+                    class="shrink-0"
                     :link="byField.get(column.field)!.relation!"
                     :column="column.field"
                     :row="row.values"
@@ -1688,20 +1787,18 @@ defineExpose({
                     v-if="
                       getRowValue(row, column) === null || getRowValue(row, column) === undefined
                     "
-                    class="opacity-35"
+                    class="truncate opacity-35"
                   >
                     NULL
                   </span>
                   <HighlightedCode
                     v-else-if="byField.get(column.field)?.language && !sensitive(column.field)"
                     inline
+                    class="truncate"
                     :lang="byField.get(column.field)!.language!"
                     :code="formatDisplayValue(display(getRowValue(row, column)))"
                   />
-                  <span
-                    v-else
-                    class="inline-flex max-w-full items-center gap-1 overflow-hidden truncate align-top"
-                  >
+                  <span v-else class="flex min-w-0 items-center gap-1 overflow-hidden">
                     <template
                       v-for="(segment, segmentIndex) in getCachedDisplaySegments(row, column)"
                       :key="segmentIndex"
@@ -1717,7 +1814,7 @@ defineExpose({
                       </span>
                     </template>
                   </span>
-                  <i v-if="column.readOnly" class="ti ti-lock text-[11px] opacity-30" />
+                  <i v-if="column.readOnly" class="ti ti-lock shrink-0 text-[11px] opacity-30" />
                   <button
                     v-if="mobile && selectionIsSingleCell && isCellSelected(rowIndex, columnIndex)"
                     class="absolute inset-y-0 right-0 w-9 app-bg text-primary-500 text-base"
@@ -1743,6 +1840,30 @@ defineExpose({
         </table>
       </div>
 
+      <Dialog
+        modal
+        v-model:visible="fakeDialog"
+        header="Generate fake rows"
+        class="w-96 max-w-[94vw]"
+      >
+        <form class="text-sm space-y-4" @submit.prevent="generateRows">
+          <label class="flex justify-between items-center"
+            >Number of rows
+            <input
+              v-model.number="fakeCount"
+              class="border app-border rounded p-2"
+              type="number"
+              min="1"
+              max="500"
+              required
+          /></label>
+          <p class="opacity-70">
+            Adds drafts only. Generated, masked and defaulted columns are skipped. Check keys and
+            constraints before saving.
+          </p>
+          <Button size="small" type="submit" label="Add drafts" icon="ti ti-dice" />
+        </form>
+      </Dialog>
       <ColumnManager
         v-if="manager"
         v-model="layout"

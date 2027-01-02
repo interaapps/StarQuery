@@ -1,21 +1,32 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import HttpMethod from '@/datasources/http/HttpMethod.vue'
+import { resourceEndpoint } from '@/datasources/http/groups'
+import { endpointGroup } from '../../../../types/http.mts'
 import { useMobileLayout } from '@/composables/useMobileLayout'
 import Dialog from 'primevue/dialog'
 import { useTabsStore } from '@/stores/tabs-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useAgentStore } from '@/stores/agent-store'
-import { canAccess, openSource, openTable, sourceContext } from '@/services/workspace-actions'
+import {
+  zen,
+  linkDialog,
+  canAccess,
+  openSource,
+  openTable,
+  sourceContext,
+} from '@/services/workspace-actions'
 import {
   isSqlDataSource,
   supportsTableBrowser,
   supportsResourceBrowser,
 } from '@/datasources/registry'
 import { createBackendClient } from '@/services/backend-api'
+import type { DataSourceResourceItem } from '@/types/datasources'
 import type { DataSourceRecord } from '@/types/workspace'
 import { loadDataSourceResources } from '@/datasources/shared-resource/browser'
 
-type Command = { name: string; detail: string; icon: string; run: () => void }
+type Command = { name: string; detail: string; icon?: string; method?: string; run: () => void }
 const visible = defineModel<boolean>({ required: true })
 const tabs = useTabsStore()
 const { mobile } = useMobileLayout()
@@ -36,6 +47,19 @@ const commands = computed(() => {
     icon: 'browser',
     run: () => tabs.focusPane(i),
   }))
+  if (!mobile.value)
+    items.push({
+      name: zen.value ? 'Exit Zen mode' : 'Zen mode',
+      icon: zen.value ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse',
+      detail: 'Toggle sidebar · Ctrl/⌘ Shift J',
+      run: () => (zen.value = !zen.value),
+    })
+  items.push({
+    name: 'StarQuery links',
+    icon: 'link',
+    detail: 'Copy or open link',
+    run: () => (linkDialog.value = true),
+  })
   if (agent.available) {
     items.push(
       { name: 'Ask agent', detail: 'Chat · Sidebar', icon: 'sparkles', run: () => agent.show() },
@@ -96,7 +120,10 @@ const commands = computed(() => {
   const terms = search.value.toLowerCase().trim().split(/\s+/)
   return items
     .concat(resources.value)
-    .filter((c) => terms.every((t) => (c.name + ' ' + c.detail).toLowerCase().includes(t)))
+    .filter((c) => {
+      const text = [c.method, c.name, c.detail].join(' ').toLowerCase()
+      return terms.every((term) => text.includes(term))
+    })
     .slice(0, 100)
 })
 watch([visible, sources], async ([show, available], _, cleanup) => {
@@ -113,14 +140,14 @@ watch([visible, sources], async ([show, available], _, cleanup) => {
   const queue = available.filter(
     (s) =>
       supportsTableBrowser(s.type, workspace.serverInfo) ||
-      ['mongodb', 'elasticsearch'].includes(s.type),
+      ['mongodb', 'elasticsearch', 'http'].includes(s.type),
   )
   async function load(s: DataSourceRecord) {
     const data = sourceContext(s)
     if (!data) return
     const client = createBackendClient(data.serverUrl)
     const sql = supportsTableBrowser(s.type, workspace.serverInfo)
-    const entries = sql
+    const entries: (DataSourceResourceItem | { name: string; path?: string })[] = sql
       ? (
           await client.get<{ name: string; path?: string }[]>(
             `/api/projects/${s.projectId}/sources/${s.id}/tables`,
@@ -138,12 +165,19 @@ watch([visible, sources], async ([show, available], _, cleanup) => {
         ).items
     if (controller.signal.aborted) return
     resources.value = resources.value.concat(
-      entries.map((entry) => ({
-        name: entry.name,
-        detail: s.name,
-        icon: sql ? 'table' : 'folder',
-        run: () => (sql ? openTable(data, entry.name) : openSource(s, 'browse', entry.path)),
-      })),
+      entries.map((entry) => {
+        const run = () => (sql ? openTable(data, entry.name) : openSource(s, 'browse', entry.path))
+        if (s.type === 'http' && 'kind' in entry) {
+          const ep = resourceEndpoint(entry)
+          return {
+            name: ep.name,
+            detail: s.name + ' · ' + endpointGroup(ep),
+            method: ep.method,
+            run,
+          }
+        }
+        return { name: entry.name, detail: s.name, icon: sql ? 'table' : 'folder', run }
+      }),
     )
   }
   async function worker() {
@@ -224,7 +258,10 @@ function run(item?: Command) {
         @mousemove="selected = i"
         @click="run(item)"
       >
-        <i :class="'ti ti-' + item.icon" /><span class="truncate flex-1">{{ item.name }}</span
+        <HttpMethod v-if="item.method" :method="item.method" />
+        <i v-else :class="'ti ti-' + item.icon" /><span class="truncate flex-1">{{
+          item.name
+        }}</span
         ><span class="text-xs opacity-60 truncate max-w-[45%]">{{ item.detail }}</span>
       </button>
       <p v-if="!commands.length" class="text-sm opacity-60 p-4">

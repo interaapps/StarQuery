@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { binaryBytes } from '@/services/binary'
+import BinaryInspector from './BinaryInspector.vue'
 import { displayRow, sensitive } from '@/services/preferences'
 import { languages, type ColumnSetting } from '../table/column-settings'
 import ColumnLink from '../table/ColumnLink.vue'
@@ -54,24 +56,16 @@ const time = computed(() => {
   return date && Number.isFinite(date.getTime()) ? date : null
 })
 const ago = useTimeAgo(computed(() => time.value ?? 0))
-const image = computed(() => {
-  if (/^data:image\/(png|jpeg|gif|webp);base64,[a-zA-Z0-9+/=]+$/i.test(raw.value)) return raw.value
-  const bytes = parsed.value?.type === 'Buffer' ? parsed.value.data : undefined
-  if (
-    !Array.isArray(bytes) ||
-    bytes.length > 5000000 ||
-    !bytes.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
-  )
-    return null
-  const mime = bytes[0] === 137 ? 'png' : bytes[0] === 255 ? 'jpeg' : bytes[0] === 71 ? 'gif' : null
-  if (mime) {
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += 8192)
-      binary += String.fromCharCode(...bytes.slice(i, i + 8192))
-    return 'data:image/' + mime + ';base64,' + btoa(binary)
-  }
-  return null
-})
+const bytes = computed(() =>
+  sensitive(props.column) ? undefined : binaryBytes(parsed.value ?? props.value),
+)
+const binary = ref(
+  !!bytes.value &&
+    (typeof props.value !== 'string' ||
+      /^(data:|0x|\\x)/i.test(raw.value) ||
+      !!parsed.value ||
+      /base64|blob|binary/i.test(props.column)),
+)
 const point = computed(() => {
   const geometry = parsed.value?.geometry ?? parsed.value
   const coords = geometry?.coordinates
@@ -153,7 +147,7 @@ function openRelated() {
     position="right"
     :visible="true"
     :header="column"
-    class="!w-[28rem] max-w-full"
+    :class="binary ? '!w-[42rem] max-w-full' : '!w-[28rem] max-w-full'"
     @update:visible="emit('close')"
   >
     <div class="flex items-center justify-between mb-3">
@@ -164,8 +158,8 @@ function openRelated() {
             ? 'NULL'
             : time
               ? 'Timestamp'
-              : image
-                ? 'Image'
+              : binary
+                ? 'Binary'
                 : point
                   ? 'GeoJSON'
                   : parsed
@@ -176,7 +170,14 @@ function openRelated() {
       }}</span>
       <div class="flex gap-1">
         <Button
-          v-if="parsed || markdown || image"
+          v-if="bytes"
+          size="small"
+          text
+          :label="binary ? 'Value' : 'Binary / Base64'"
+          @click="binary = !binary"
+        />
+        <Button
+          v-if="!binary && (parsed || markdown)"
           size="small"
           text
           severity="secondary"
@@ -193,9 +194,9 @@ function openRelated() {
         />
       </div>
     </div>
-    <div class="max-h-[42vh] overflow-auto rounded-md border app-border p-3 break-words">
-      <img v-if="preview && image" :src="image" alt="Cell preview" />
-      <template v-else-if="preview && parsed">
+    <BinaryInspector v-if="binary && bytes" :bytes="bytes" />
+    <div v-else class="max-h-[42vh] overflow-auto rounded-md border app-border p-3 break-words">
+      <template v-if="preview && parsed">
         <a
           v-if="point"
           target="_blank"
@@ -276,7 +277,7 @@ function openRelated() {
       </template>
     </div>
     <LookupForm
-      v-if="(scalar !== null || parsed) && !image && !sensitive(column)"
+      v-if="(scalar !== null || parsed) && !binary && !sensitive(column)"
       :column="column"
       :value="scalar ?? parsed"
       @done="emit('close')"

@@ -215,12 +215,13 @@ export class RedisResourceAdapter implements ResourceDataSourceAdapter {
       };
     }
 
-    const ttl = await this.client.ttl(key).catch(() => null);
+    const ttlMs = await this.client.pTTL(key).catch(() => null);
     details = {
       ...details,
       metadata: {
         ...details.metadata,
-        ttlSeconds: ttl,
+        ttlMs,
+        ttlSeconds: ttlMs === null || ttlMs < 0 ? ttlMs : Math.round(ttlMs / 1000),
       },
     };
 

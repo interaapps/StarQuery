@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { receiveLink } from '@/services/link-actions'
+import { zen } from '@/services/workspace-actions'
 import AppSettings from '@/components/workspace/AppSettings.vue'
 import { useMobileLayout } from '@/composables/useMobileLayout'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import ConfirmDialog from 'primevue/confirmdialog'
 import ContextMenu from 'primevue/contextmenu'
@@ -28,6 +30,24 @@ const toast = useToast()
 const confirm = useConfirm()
 const router = useRouter()
 const route = useRoute()
+const stopLinks = window.starqueryDesktop?.onLink?.(receiveLink)
+onBeforeUnmount(() => stopLinks?.())
+watch(
+  () => route.hash,
+  () => {
+    // Read the raw fragment. Vue Router already decodes route.hash once.
+    const hash = window.location.hash
+    if (hash.startsWith('#sq=')) {
+      try {
+        receiveLink(decodeURIComponent(hash.slice(4)))
+      } catch {
+        return
+      }
+      void router.replace({ hash: '' })
+    }
+  },
+  { immediate: true },
+)
 const { mobile, explorer } = useMobileLayout()
 const hideSidebar = computed(
   () => route.meta.hideSidebar || (mobile.value && route.name !== 'home'),
@@ -402,12 +422,14 @@ const openManageProjectUsersDialog = () => {
       mobile
         ? undefined
         : {
-            gridTemplateColumns: `var(--app-rail-width, 76px) ${hideSidebar ? '' : `${sideBarWidth}px`} 1fr`,
+            gridTemplateColumns: zen
+              ? 'minmax(0,1fr)'
+              : `var(--app-rail-width, 76px) ${hideSidebar ? '' : `${sideBarWidth}px`} 1fr`,
           }
     "
   >
     <div
-      v-show="!mobile || explorer || hideSidebar"
+      v-show="!zen && (!mobile || explorer || hideSidebar)"
       class="p-2 border-r app-border app-left-rail min-h-0 sidenav-elements"
     >
       <div class="rail-content flex flex-col gap-4 justify-between h-full min-h-0">
@@ -611,7 +633,7 @@ const openManageProjectUsersDialog = () => {
 
     <SourcesSidebar
       v-if="!hideSidebar"
-      v-show="!mobile || explorer"
+      v-show="!zen && (!mobile || explorer)"
       v-model:sidebar-width="sideBarWidth"
       @create-project="openCreateProjectDialog"
       :can-create-project="canCreateProject"

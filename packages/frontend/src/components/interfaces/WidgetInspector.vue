@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import EndpointSelect from '@/datasources/http/EndpointSelect.vue'
+import { httpInputs, isRead, type HttpConfig } from '../../../../types/http.mts'
+import InputMapping from '../workflows/InputMapping.vue'
 import { computed, ref, watch } from 'vue'
 import { isSqlDataSource } from '@/datasources/registry'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -25,9 +28,33 @@ const w = computed(() => props.item)
 const source = computed(() => rt.source(w.value))
 const options = computed(() =>
   rt.sources.value.filter(
-    (s) => w.value.kind !== 'button' || isSqlDataSource(s.type, ws.serverInfo),
+    (s) =>
+      w.value.kind !== 'button' ||
+      (w.value.action === 'http' ? s.type === 'http' : isSqlDataSource(s.type, ws.serverInfo)),
   ),
 )
+const http = computed(() =>
+  source.value?.type === 'http' ? (source.value.config as HttpConfig) : undefined,
+)
+const endpoints = computed(
+  () =>
+    http.value?.endpoints.filter(
+      (ep) =>
+        isRead(ep.method) ||
+        (w.value.kind === 'button' && source.value && canAccess(source.value, true)),
+    ) ?? [],
+)
+const endpoint = computed(() => endpoints.value.find((e) => e.id === w.value.table))
+const variables = computed(() =>
+  http.value && endpoint.value ? httpInputs(http.value, endpoint.value) : [],
+)
+function setInput(name: string, event: Event) {
+  const values = { ...w.value.httpVariables }
+  const value = (event.target as HTMLInputElement).value
+  if (value === '') delete values[name]
+  else values[name] = value
+  w.value.httpVariables = values
+}
 const tables = ref<string[]>([]),
   saved = ref<Omit<SavedSql, 'query'>[]>([]),
   relations = ref<Relation[]>([])
@@ -45,7 +72,11 @@ const dataKinds = [
 ]
 const targets = computed(() =>
   rt.page.value.widgets.filter(
-    (x) => x.id !== w.value.id && (dataKinds.includes(x.kind) || x.kind === 'filter'),
+    (x) =>
+      x.id !== w.value.id &&
+      (w.value.kind === 'button' && w.value.action === 'http'
+        ? ['table', 'gallery'].includes(x.kind)
+        : dataKinds.includes(x.kind) || x.kind === 'filter'),
   ),
 )
 const fields = computed(() => rt.resolve(w.value).columns)
@@ -85,6 +116,9 @@ watch(
   { immediate: true },
 )
 function changeAction() {
+  w.value.source = ''
+  w.value.table = ''
+  w.value.httpVariables = undefined
   w.value.target = ''
   w.value.link = ''
   w.value.workflowId = undefined
@@ -97,6 +131,12 @@ function changeTable() {
   clearFields()
   relations.value = []
 }
+function changeEndpoint() {
+  changeTable()
+  w.value.httpVariables = undefined
+  w.value.workflowColumns = undefined
+  w.value.to = ''
+}
 function changeMode() {
   changeTable()
   Object.assign(w.value, { sql: '', saved: '', table: '' })
@@ -104,16 +144,25 @@ function changeMode() {
 function changeLink() {
   w.value.from = ''
   w.value.to = ''
+  w.value.workflowColumns = undefined
 }
 function reset() {
   const s = source.value
   const mode =
-    w.value.kind === 'button'
+    w.value.kind === 'button' && w.value.action !== 'http'
       ? 'sql'
       : !s || isSqlDataSource(s.type, ws.serverInfo)
         ? 'table'
         : 'resource'
-  Object.assign(w.value, { mode, table: '', sql: '', saved: '', link: '' })
+  Object.assign(w.value, {
+    mode,
+    table: '',
+    sql: '',
+    saved: '',
+    link: '',
+    httpVariables: undefined,
+    workflowColumns: undefined,
+  })
   clearFields()
 }
 function clearFields() {
@@ -214,6 +263,7 @@ function toggle(field: string) {
           <option value="delete">Delete selection</option>
           <option value="export">Export CSV</option>
           <option value="sql">Run SQL</option>
+          <option value="http">Send HTTP request</option>
           <option value="workflow">Run workflow</option>
           <option value="download">Download object</option>
           <option value="redis">Delete Redis key</option>
@@ -244,7 +294,7 @@ function toggle(field: string) {
           :row="!!w.link"
         />
       </template>
-      <label v-else-if="!['refresh', 'sql'].includes(w.action)"
+      <label v-else-if="!['refresh', 'sql', 'http'].includes(w.action)"
         >Target table<select v-model="w.target">
           <option v-for="t in targets.filter((t) => t.kind === 'table')" :key="t.id" :value="t.id">
             {{ t.title }}
@@ -275,7 +325,11 @@ function toggle(field: string) {
         >
       </template>
     </template>
-    <template v-if="dataKinds.includes(w.kind) || (w.kind === 'button' && w.action === 'sql')">
+    <template
+      v-if="
+        dataKinds.includes(w.kind) || (w.kind === 'button' && ['sql', 'http'].includes(w.action))
+      "
+    >
       <h4>Data</h4>
       <label
         >Datasource<select v-model="w.source" @change="reset">
@@ -297,6 +351,25 @@ function toggle(field: string) {
             <option v-for="t in tables" :key="t">{{ t }}</option>
           </select></label
         >
+        <template v-else-if="http">
+          <label
+            >HTTP endpoint<EndpointSelect v-model="w.table" :endpoints="endpoints" show-clear @change="changeEndpoint" /></label
+          >
+          <small v-if="endpoint" class="break-all">{{ endpoint.path }}</small>
+          <small v-if="w.kind === 'button'">Review and supply missing inputs before sending.</small>
+          <small v-else>Read endpoints load automatically. Use a button for writes.</small>
+          <label v-for="v in variables" :key="v.name"
+            >{{ v.name }} · {{ v.type }}
+            <input
+              :value="w.httpVariables?.[v.name] ?? ''"
+              :placeholder="
+                v.value ||
+                (v.optional ? 'Optional' : w.kind === 'button' ? 'Ask when running' : 'Required')
+              "
+              @change="setInput(v.name, $event)"
+            />
+          </label>
+        </template>
         <label v-else-if="w.mode === 'resource'"
           >{{
             source.type === 'mongodb'
@@ -359,13 +432,30 @@ function toggle(field: string) {
           </option>
         </select></label
       >
-      <template v-if="linked && source">
+      <InputMapping
+        v-if="http && linked && w.kind === 'button'"
+        v-model="w.workflowColumns"
+        :inputs="variables.map((v) => v.name)"
+        :optional="
+          variables
+            .filter((v) => v.optional || v.value || w.httpVariables?.[v.name] != null)
+            .map((v) => v.name)
+        "
+        :fields="upstream"
+      />
+      <template v-else-if="linked && source">
         <label v-if="linked.kind !== 'filter'"
           >Selected row field<select v-model="w.from">
             <option v-for="f in upstream" :key="f">{{ f }}</option>
           </select></label
         >
-        <label v-if="w.mode === 'sql' || w.mode === 'saved'"
+        <label v-if="http"
+          >Send as variable<select v-model="w.to">
+            <option value="">Choose variable…</option>
+            <option v-for="v in variables" :key="v.name" :value="v.name">{{ v.name }}</option>
+          </select></label
+        >
+        <label v-else-if="w.mode === 'sql' || w.mode === 'saved'"
           >Parameter name<input v-model="w.to" placeholder="id"
         /></label>
         <label v-else

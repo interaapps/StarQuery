@@ -4,6 +4,12 @@ let setupRequest = 0;
 
 contextBridge.exposeInMainWorld('starqueryDesktop', {
   isElectron: true,
+  onLink(handler) {
+    const receive = (_event, uri) => handler(uri);
+    ipcRenderer.on('starquery:link', receive);
+    ipcRenderer.send('starquery:links:ready');
+    return () => ipcRenderer.off('starquery:link', receive);
+  },
   updates: {
     get: () => ipcRenderer.invoke('starquery:updates:get'),
     check: () => ipcRenderer.invoke('starquery:updates:check'),

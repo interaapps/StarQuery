@@ -32,6 +32,7 @@ export type ColumnSetting = {
   field: string
   language?: Language
   relation?: ColumnRelation
+  additional?: ColumnRelation[]
 }
 
 export function columnScope(data: SQLTableTabData, user?: string, schema?: string) {
@@ -56,6 +57,8 @@ export function relationKind(type: DataSourceType) {
       return 'object'
     case 'redis':
       return 'key'
+    case 'http':
+      return 'http'
     case 'convex':
       return 'document'
     case 'mongodb':
@@ -139,6 +142,7 @@ export function relationError(link: ColumnRelation, columns?: string[]) {
   const kind = relationKind(sourceType)
   if (link.valuePath !== undefined && !selectors(link.valuePath)?.length)
     return 'Enter a JSON field such as value.user.id.'
+  if (kind === 'http') return target && field ? '' : 'Select an endpoint and variable.'
   if (kind === 'sql') return target && field ? '' : 'Select a table and column.'
   if (kind === 'search') {
     if (sourceType === 'mongodb' && !/^[^/]+\/[^/]+$/.test(target))
@@ -213,6 +217,13 @@ export function resolveRelation(
   }
   const value = read(link.valuePath ?? 'value')
   if (value === undefined) return
+  if (kind === 'http')
+    return {
+      path: target,
+      value,
+      label: target + ' · ' + field + ' = ' + value,
+      filter: JSON.stringify({ [field!]: String(value) }),
+    }
   if (kind === 'sql') return { path: target, value, label: target + '.' + field + ' = ' + value }
   if (kind === 'search') {
     if (link.objectId && !/^[a-f\d]{24}$/i.test(String(value))) return
@@ -229,4 +240,13 @@ export function resolveRelation(
   }
   const path = target + '/_doc/' + encodeURIComponent(String(value))
   return { path, value, label: path }
+}
+
+export function columnRelations(setting: ColumnSetting) {
+  return [...(setting.relation ? [setting.relation] : []), ...(setting.additional ?? [])]
+}
+export function readSettings(key: string): ColumnSetting[] {
+  const saved = JSON.parse(localStorage.getItem(key) ?? '[]')
+  if (!Array.isArray(saved)) throw new Error('Invalid local column settings.')
+  return saved
 }

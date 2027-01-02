@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import { useEventBus } from '@vueuse/core'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useTabsStore } from '@/stores/tabs-store'
@@ -71,3 +72,6 @@ export function openSql(data: SQLQueryTabData, initialQuery: string, name?: stri
     data: { ...data, savedSql: undefined, draftKind: undefined, initialQuery },
   })
 }
+
+export const zen = ref(false)
+export const linkDialog = ref(false)

@@ -2,7 +2,7 @@ import ConfigForm from '@/datasources/mongodb/ConfigForm.vue'
 import MongoDbSidebarResourceExtension from '@/datasources/mongodb/components/MongoDbSidebarResourceExtension.vue'
 import { defineDataSourceDefinition } from '@/datasources/shared/module'
 import {
-  canSubmitTransportConfig,
+  transportIssue,
   createDefaultSshTunnelConfig,
   createDefaultTlsConfig,
   getTransportSecretFields,
@@ -40,24 +40,14 @@ export const mongodbDataSourceDefinition = defineDataSourceDefinition({
       ssh: createDefaultSshTunnelConfig(),
     }
   },
-  canSubmit(input) {
-    const sshEnabled =
-      !!input.config.ssh &&
-      typeof input.config.ssh === 'object' &&
-      (input.config.ssh as Record<string, unknown>).enabled === true
-
-    return (
-      Boolean(
-        input.name.trim() &&
-          (String(input.config.uri ?? '').trim() ||
-            (String(input.config.host ?? '').trim() && Number(input.config.port ?? 0) > 0)) &&
-          !(String(input.config.uri ?? '').trim() && sshEnabled),
-      ) &&
-      canSubmitTransportConfig({
-        config: input.config,
-        redactedSecretFields: input.redactedSecretFields,
-      })
-    )
+  submissionIssue({ config, redactedSecretFields }) {
+    const uri = String(config.uri ?? '').trim()
+    if (!uri && !String(config.host ?? '').trim())
+      return { message: 'Enter a MongoDB URI or a host.' }
+    if (!uri && !(Number(config.port) > 0)) return { message: 'Enter a valid port.' }
+    if (uri && (config.ssh as { enabled?: boolean })?.enabled === true)
+      return { message: 'Use host and port or disable the SSH tunnel for a MongoDB URI.' }
+    return transportIssue({ config, redactedSecretFields })
   },
   getFormProps({ redactedSecretFields }) {
     return { redactedSecretFields }

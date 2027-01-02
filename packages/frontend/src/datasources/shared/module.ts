@@ -2,6 +2,8 @@ import { markRaw, type Component } from 'vue'
 import type { DataSourceDefinition, DataSourceType } from '@/types/datasources'
 import type { DataSourceRecord } from '@/types/workspace'
 
+export type DataSourceIssue = { message: string; path?: PropertyKey[] }
+
 export type DataSourceFormInput = {
   name: string
   config: Record<string, unknown>
@@ -19,7 +21,7 @@ export type RegisteredDataSourceDefinition = DataSourceDefinition & {
   sidebarResourceExtensionComponent?: Component
   secretFields: readonly string[]
   createDefaultConfig(): Record<string, unknown>
-  canSubmit(input: DataSourceFormInput): boolean
+  submissionIssue(input: DataSourceFormInput): DataSourceIssue | undefined
   getFormProps?(context: DataSourceFormContext): Record<string, unknown>
 }
 
@@ -30,7 +32,9 @@ export type DataSourceFormState = {
   redactedSecretFields: string[]
 }
 
-export function defineDataSourceDefinition(definition: RegisteredDataSourceDefinition): RegisteredDataSourceDefinition {
+export function defineDataSourceDefinition(
+  definition: RegisteredDataSourceDefinition,
+): RegisteredDataSourceDefinition {
   return {
     ...definition,
     formComponent: markRaw(definition.formComponent),

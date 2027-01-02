@@ -12,7 +12,7 @@ You can still use the desktop agent with a project on a [hosted server](/deploy/
 
 1. Follow [desktop setup](/guide/electron#connect-the-desktop-agent) for **Codex**, **Claude Code**, **OpenCode** or **Antigravity CLI**. You only need the CLI you choose.
 2. Select it in **Settings → Providers** and check the connection status.
-3. Open a project and click **Agent** in the tab bar. Keep **Workspace** and **Suggest** selected. Type `@` to choose a table.
+3. Open a project and click the sparkles icon in the tab bar. Keep **Workspace** and **Suggest** selected. Type `@` to choose a table.
 4. Ask “Inspect this table’s columns and draft a query that counts rows by status. Leave it in the chat for review.”
 
 The agent can read the schema with `get_table_schema` and show an editable draft with `propose_query`. If you then ask it to run the query, review the datasource and SQL before choosing **Run once** or **Decline**.
@@ -27,6 +27,8 @@ Use **Cmd/Ctrl+K → Ask agent** to keep a query and a chat side by side. **Open
 - Use **Open in editor** to work on a SQL draft. For a chart, choose **Edit** and **Apply changes**, or click a point to inspect its rows. Charts based on samples cover only those rows. For complete totals, ask for a grouped query.
 - Preview JSON, CSV, TSV, Mermaid, HTML or SVG beside the source. HTML and SVG previews are static. CSV and TSV use the first row as headers and offer **Chart**.
 
+Use `/chart` for one interactive graph in the chat and `/dashboard` for a native Interface draft. Mermaid previews support zoom in, zoom out, drag to pan and a percentage button to reset the zoom.
+
 You can run up to four chats at once. Open **Usage** for session token counts and any limits or reset times reported by the provider. The compact percentage shows your remaining allowance. Reconnecting can reset the session count.
 
 [![Desktop agent beside a PostgreSQL query with the workspace mention menu open](/screenshots/agent-context.png)](/screenshots/agent-context.png)
@@ -40,7 +42,9 @@ The composer has two separate controls. **Workspace** and **Attachments** determ
 | **Workspace** | Permitted sources in the active project, subject to **Settings → Workspace access**. Picking a datasource gives the agent a focus. Other permitted sources remain in scope. |
 | **Attachments** | The SQL dialect and the schemas, cells or SQL you attach to the message. The agent can still draft SQL and chart attached cells. Live workspace tools are disabled. |
 
-**Suggest** is the default. The agent can inspect enabled data without asking on every read. StarQuery asks before running SQL, saving interface drafts, saving or running workflows, and linking workflows to buttons.
+**Suggest** is the default. The agent can inspect enabled data without asking on every read. StarQuery asks before sending HTTP requests, running SQL, saving interface drafts, saving or running workflows, and linking workflows to buttons.
+
+In **Suggest**, every request through the StarQuery datasource API and every change to local column relations needs separate approval. Inspect the method, target and payload before accepting. Manage both capabilities in **Settings → Workspace access**. The API tool uses the current project and a catalog of datasource routes. It cannot select another server or call account and administration routes.
 
 **Full access** allows those actions automatically for the current workspace chat session. Your [datasource permissions](/reference/permissions#sql-access) and workspace settings still apply. Arbitrary SQL requires write access even for a `SELECT`. In a **Production** project, StarQuery asks for confirmation when you enable full access.
 
@@ -82,7 +86,11 @@ These work in both scopes. Attached data and chart datasets are available to too
 | `sample_rows`, `read_result` | Sample a table or inspect a loaded SQL result page. Charts based on samples cover only the shared rows. |
 | `list_resources` | Browse resource names, kinds and paths, for example objects under an S3 prefix. |
 | `list_saved_sql`, `read_saved_sql`, `read_editor` | Find saved scripts and virtual views, read their SQL or inspect an open editor. |
-| `request_sql` | Run SQL on a writable datasource when **Allow SQL execution and workflow writes** is enabled. |
+| `list_api`, `request_starquery_api` | Discover and call supported datasource operations, including document edits, object uploads, SQL table changes and Convex functions. |
+| `request_redis` | Send a Redis data command. For example, `SET demo:1 "hello" EX 60` sets a one-minute expiry. |
+| `read_column_relations`, `set_column_relation` | Inspect, add, replace or remove local column links for [Entity Explorer](/guide/tables-and-results#explore-a-record). |
+| `request_http` | Send a configured [HTTP request](/guide/datasources#http-rest) by endpoint ID and named inputs. Use `list_resources` with the endpoint ID to inspect inputs. **Allow HTTP requests** applies to direct calls and workflow steps. Writes also require **Allow SQL execution, API and workflow writes**. Row sharing follows your sample settings. |
+| `request_sql` | Run SQL on a writable datasource when **Allow SQL execution, API and workflow writes** is enabled. |
 | `read_interface`, `create_interface`, `update_interface` | Inspect and edit [interface drafts](/guide/interfaces#build-with-the-desktop-agent). Publishing stays in the editor. |
 | `read_workflow`, `create_workflow`, `update_workflow`, `run_workflow` | Inspect, save or run a [workflow](/guide/workflows#workflows-in-agent-chat). Saving a workflow does not run it. |
 | `link_workflow` | Add a standalone button or a row or gallery action to an interface draft. Existing buttons use the latest saved workflow. |

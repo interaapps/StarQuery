@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, defineAsyncComponent } from 'vue'
+import { watch, computed, onBeforeUnmount, onMounted, ref, defineAsyncComponent } from 'vue'
 import { useMobileLayout } from '@/composables/useMobileLayout'
+import EntityExplorer from '@/components/analysis/EntityExplorer.vue'
+import { clearEntities } from '@/services/entities'
+import StarQueryLinks from '@/components/workspace/StarQueryLinks.vue'
 import WorkspaceTabsBar from '@/components/workspace/WorkspaceTabsBar.vue'
+import HttpBrowserView from '@/datasources/http/HttpBrowserView.vue'
 import ConvexBrowserView from '@/datasources/convex/views/ConvexBrowserView.vue'
 import ConvexQueryView from '@/datasources/convex/views/ConvexQueryView.vue'
 import ElasticsearchBrowserView from '@/datasources/elasticsearch/views/ElasticsearchBrowserView.vue'
@@ -23,7 +27,7 @@ import {
 import Button from 'primevue/button'
 import { useConfirm } from 'primevue/useconfirm'
 
-import { useOpenCommandPalette } from '@/services/workspace-actions'
+import { zen, useOpenCommandPalette } from '@/services/workspace-actions'
 import CommandPalette from '@/components/workspace/CommandPalette.vue'
 import { useWorkflows } from '@/components/workflows/workspace'
 import ProductionGuard from '@/components/workspace/ProductionGuard.vue'
@@ -72,6 +76,12 @@ function resize(event: PointerEvent) {
 }
 const tabsStore = useTabsStore()
 const { mobile, explorer } = useMobileLayout()
+watch(
+  () => [tabsStore.tabs.length, mobile.value],
+  () => {
+    if (!tabsStore.tabs.length || mobile.value) zen.value = false
+  },
+)
 const partner = computed(() => (mobile.value ? undefined : tabsStore.partner))
 const confirm = useConfirm()
 const dropSide = ref<'left' | 'right'>()
@@ -125,6 +135,16 @@ function requestClose(index: number, mode: 'single' | 'others' | 'right' = 'sing
 
 function handleWindowKeydown(event: KeyboardEvent) {
   if (
+    !mobile.value &&
+    !document.querySelector('.p-dialog-mask') &&
+    ((event.key === 'Escape' && zen.value) ||
+      ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'j'))
+  ) {
+    event.preventDefault()
+    zen.value = !zen.value
+    return
+  }
+  if (
     (event.metaKey || event.ctrlKey) &&
     event.shiftKey &&
     !event.altKey &&
@@ -173,6 +193,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  zen.value = false
+  clearEntities()
   window.removeEventListener('keydown', handleWindowKeydown, true)
 })
 </script>
@@ -184,6 +206,8 @@ onBeforeUnmount(() => {
   >
     <CommandPalette v-model="palette" />
     <ProductionGuard />
+    <StarQueryLinks />
+    <EntityExplorer />
     <WorkflowEditor v-if="workflows.edit" />
     <WorkflowRun v-if="workflows.run" />
     <WorkspaceTabsBar
@@ -268,6 +292,7 @@ onBeforeUnmount(() => {
           <template v-for="(tab, index) of tabsStore.tabs" :key="tab.id">
             <div
               v-show="index === tabsStore.currentTab || tab === partner"
+              :data-workspace-tab="tab.id"
               class="h-full min-w-0 overflow-auto"
               :class="
                 partner && (index === tabsStore.currentTab) === tabsStore.activeOnRight
@@ -322,6 +347,11 @@ onBeforeUnmount(() => {
               <RedisBrowserView
                 class="h-full"
                 v-else-if="isResourceBrowserTab(tab) && tab.data.sourceType === 'redis'"
+                :data="tab.data"
+              />
+              <HttpBrowserView
+                class="h-full"
+                v-else-if="isResourceBrowserTab(tab) && tab.data.sourceType === 'http'"
                 :data="tab.data"
               />
               <ConvexBrowserView

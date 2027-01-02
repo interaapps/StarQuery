@@ -1,3 +1,4 @@
+import { checkEndpoint, isRead, httpInputs, type HttpConfig } from '../../../../types/http.mts'
 import { displays, layout as schema, type InterfaceChanges } from '../../../../types/interfaces.mts'
 import { make, uid, type Layout, type Widget } from './model.ts'
 
@@ -216,6 +217,34 @@ export function workflowButton(
   if (old) actions[actions.indexOf(old)] = action
   else actions.push(action)
   return { pages: [{ id: pageId, widgets: [{ id: item.id, rowActions: actions }] }] }
+}
+
+// Validate the merged widget, including partial edits that keep the original datasource.
+export function checkHttpWidget(
+  widget: Widget,
+  resolve: (id: string) => { config: HttpConfig; writable: boolean } | undefined,
+) {
+  function action(sourceId?: string, endpointId?: string, values = {}, columns = {}) {
+    const source = sourceId && resolve(sourceId)
+    const endpoint = source && source.config.endpoints.find((e) => e.id === endpointId)
+    if (!source || !endpoint || (!isRead(endpoint.method) && !source.writable))
+      throw new Error('Choose an accessible HTTP endpoint for ' + widget.id)
+    const names = new Set(httpInputs(source.config, endpoint).map((v) => v.name))
+    for (const key of [...Object.keys(values), ...Object.keys(columns)])
+      if (!names.has(key)) throw new Error('Unknown or protected HTTP variable: ' + key)
+  }
+  for (const a of widget.rowActions ?? [])
+    if (a.kind === 'http') action(a.source, a.endpointId, {}, a.columns)
+  if (widget.kind === 'button' && widget.action === 'http') {
+    action(widget.source, widget.table, widget.httpVariables, widget.workflowColumns)
+    return
+  }
+  const source = widget.source && resolve(widget.source)
+  if (!source) return
+  if (widget.mode !== 'resource') throw new Error('Use resource mode for HTTP widget ' + widget.id)
+  const values = { ...widget.httpVariables }
+  if (widget.link && widget.to) values[widget.to] = 'linked'
+  checkEndpoint(source.config, widget.table, false, values)
 }
 
 // Validate only modified links so unrelated changes can still repair old dashboards.

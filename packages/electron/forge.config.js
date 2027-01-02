@@ -132,6 +132,7 @@ module.exports = {
   packagerConfig: {
     icon: getPackagerIcon(),
     asar: true,
+    protocols: [{ name: 'StarQuery', schemes: ['starquery'] }],
     appBundleId: process.env.STARQUERY_MAC_BUNDLE_ID || 'com.interaapps.starquery',
     appCategoryType:
       process.env.STARQUERY_MAC_APP_CATEGORY || 'public.app-category.developer-tools',

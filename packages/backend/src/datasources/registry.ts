@@ -1,3 +1,4 @@
+import { httpDataSourceModule } from './http/index.ts'
 import type { AppMode } from '../config/app-config.ts'
 import { cassandraDataSourceModule } from './cassandra/index.ts'
 import { clickHouseDataSourceModule } from './clickhouse/index.ts'
@@ -25,6 +26,7 @@ export const DATA_SOURCE_MODULES = {
   mariadb: mariadbDataSourceModule,
   postgres: postgresDataSourceModule,
   cockroachdb: cockroachDbDataSourceModule,
+  http: httpDataSourceModule,
   convex: convexDataSourceModule,
   sqlite: sqliteDataSourceModule,
   duckdb: duckDbDataSourceModule,

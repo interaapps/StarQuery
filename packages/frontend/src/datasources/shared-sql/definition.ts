@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
 import { defineDataSourceDefinition } from '@/datasources/shared/module'
 import {
-  canSubmitTransportConfig,
+  transportIssue,
   createDefaultSshTunnelConfig,
   createDefaultTlsConfig,
   getTransportSecretFields,
@@ -64,23 +64,20 @@ export function createNetworkSqlDataSourceDefinition(input: {
         ...(input.showSsl ? { tls: createDefaultTlsConfig() } : {}),
       }
     },
-    canSubmit(inputState) {
-      return (
-        Boolean(
-        inputState.name.trim() &&
-          String(inputState.config.host ?? '').trim() &&
-          Number(inputState.config.port ?? 0) > 0 &&
-          (input.optionalUser || String(inputState.config.user ?? '').trim()) &&
-          (input.optionalDatabase || String(inputState.config.database ?? '').trim()) &&
-          (input.optionalPassword ||
-            String(inputState.config.password ?? '').trim() ||
-            inputState.redactedSecretFields.includes('password')),
-        ) &&
-        canSubmitTransportConfig({
-          config: inputState.config,
-          redactedSecretFields: inputState.redactedSecretFields,
-        })
+    submissionIssue({ config, redactedSecretFields }) {
+      if (!String(config.host ?? '').trim()) return { message: 'Enter a host.' }
+      if (!(Number(config.port) > 0)) return { message: 'Enter a valid port.' }
+      if (!input.optionalUser && !String(config.user ?? '').trim())
+        return { message: 'Enter a username.' }
+      if (!input.optionalDatabase && !String(config.database ?? '').trim())
+        return { message: 'Enter the database name.' }
+      if (
+        !input.optionalPassword &&
+        !String(config.password ?? '').trim() &&
+        !redactedSecretFields.includes('password')
       )
+        return { message: 'Enter the database password.' }
+      return transportIssue({ config, redactedSecretFields })
     },
     getFormProps({ redactedSecretFields }) {
       return {

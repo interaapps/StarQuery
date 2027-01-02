@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import EndpointGroup from '@/datasources/http/EndpointGroup.vue'
+import HttpMethod from '@/datasources/http/HttpMethod.vue'
+import { groupEndpoints, resourceEndpoint } from '@/datasources/http/groups'
+import { remaining } from '@/datasources/redis/ttl'
+import { useTimestamp } from '@vueuse/core'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import ContextMenu, { type ContextMenuMethods } from 'primevue/contextmenu'
 import type { MenuItem } from 'primevue/menuitem'
 import { useConfirm } from 'primevue/useconfirm'
@@ -35,9 +40,12 @@ const tabsStore = useTabsStore()
 const confirm = useConfirm()
 const toast = useToast()
 
+const scannedAt = ref(0)
+const clock = useTimestamp({ interval: 1000, controls: true, immediate: false })
 const isExpanded = ref(false)
 const isLoading = ref(false)
 const items = ref<DataSourceResourceItem[]>([])
+const endpointGroups = computed(() => groupEndpoints(items.value.map(resourceEndpoint)))
 const selectedItem = ref<DataSourceResourceItem | null>(null)
 const sourceMenu = useTemplateRef<ContextMenuMethods>('sourceMenu')
 const itemMenu = useTemplateRef<ContextMenuMethods>('itemMenu')
@@ -138,7 +146,9 @@ const itemMenuItems = computed(() => [
     command: () => selectedItem.value && openBrowser(selectedItem.value.path),
     disabled: !canBrowseSource.value,
   },
-  ...(selectedItem.value ? resourceExtension.value?.getItemMenuItems(selectedItem.value) ?? [] : []),
+  ...(selectedItem.value
+    ? (resourceExtension.value?.getItemMenuItems(selectedItem.value) ?? [])
+    : []),
 ])
 
 async function loadItems() {
@@ -158,6 +168,14 @@ async function loadItems() {
         : {}),
     })
     items.value = listing.items
+    scannedAt.value = Date.now()
+    if (
+      isExpanded.value &&
+      props.source.type === 'redis' &&
+      items.value.some((item) => Number(item.metadata?.ttlMs) > 0)
+    )
+      clock.resume()
+    else clock.pause()
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -170,11 +188,18 @@ async function loadItems() {
   }
 }
 
+watch(
+  () => props.source.config,
+  () => {
+    if (props.source.type === 'http' && isExpanded.value) void loadItems()
+  },
+)
+
 async function toggleExpanded() {
   isExpanded.value = !isExpanded.value
   if (isExpanded.value) {
     await loadItems()
-  }
+  } else clock.pause()
 }
 
 async function openBrowser(path = defaultBrowserPath.value) {
@@ -316,11 +341,37 @@ function getItemIcon(item: DataSourceResourceItem) {
     @source-contextmenu="showSourceMenu"
   >
     <template #items>
+      <template v-if="source.type === 'http'">
+        <EndpointGroup
+          v-for="{ label, items: endpoints } in endpointGroups"
+          :key="label"
+          :label="label"
+          :count="endpoints.length"
+        >
+          <SidebarSourceItemButton
+            v-for="ep in endpoints"
+            :key="ep.id"
+            :label="ep.name"
+            :title="ep.method + ' ' + ep.path + ' · ' + ep.name"
+            :disabled="!canBrowseSource"
+            @click="openBrowser(ep.item.path)"
+            @contextmenu="showItemMenu($event, ep.item)"
+          >
+            <template #icon><HttpMethod :method="ep.method" /></template>
+          </SidebarSourceItemButton>
+        </EndpointGroup>
+      </template>
       <SidebarSourceItemButton
+        v-else
         v-for="item of items"
         :key="item.id"
         :icon="getItemIcon(item)"
         :label="item.name"
+        :detail="
+          source.type === 'redis'
+            ? remaining(item.metadata?.ttlMs, clock.timestamp.value - scannedAt)
+            : undefined
+        "
         :disabled="!canBrowseSource"
         @click="openBrowser(item.path)"
         @contextmenu="showItemMenu($event, item)"

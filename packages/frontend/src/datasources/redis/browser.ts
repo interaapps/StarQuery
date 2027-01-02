@@ -65,8 +65,8 @@ function buildRowsFromRecords(records: Record<string, unknown>[], prefix: string
 export function buildRedisListingTable(listing: DataSourceResourceListing): RedisTableData {
   const records = listing.items.map((item) => ({
     key: item.name,
-    type: item.description ?? item.metadata?.type ?? '',
     ttl: '',
+    type: item.description ?? item.metadata?.type ?? '',
     bytes: item.metadata?.bytes ?? null,
     path: item.path,
   }))

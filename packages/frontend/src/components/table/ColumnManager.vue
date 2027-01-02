@@ -8,7 +8,7 @@ import type { SQLTableColumn, SQLTableRowDraft } from '@/types/sql'
 import { relationKey } from '@/datasources/shared-sql/relation-context'
 import { displayRow, sensitive } from '@/services/preferences'
 import { display } from '@/components/analysis/result-data'
-import { languages, relationError, type ColumnSetting } from './column-settings'
+import { columnRelations, languages, relationError, type ColumnSetting } from './column-settings'
 import ColumnRelationEditor from './ColumnRelationEditor.vue'
 
 const props = defineProps<{
@@ -31,7 +31,12 @@ const draft = ref({ ...layout.value, order: props.order.slice() })
 const choices = ref<ColumnSetting[]>(
   props.columns.map(({ field }) => {
     const saved = settings.value.find((s) => s.field === field)
-    return { field, language: saved?.language, relation: saved?.relation && { ...saved.relation } }
+    return {
+      field,
+      language: saved?.language,
+      additional: saved?.additional?.map((l) => ({ ...l })) ?? [],
+      relation: saved?.relation && { ...saved.relation },
+    }
   }),
 )
 const selected = ref(props.initialField ?? draft.value.order[0])
@@ -85,8 +90,8 @@ function reset() {
   draft.value = { order: props.columns.map((c) => c.field), hidden: [], frozen: [], widths: {} }
 }
 function save() {
-  const invalid = choices.value.find(
-    (c) => c.relation && relationError(c.relation, draft.value.order),
+  const invalid = choices.value.find((c) =>
+    columnRelations(c).some((l) => relationError(l, draft.value.order)),
   )
   if (invalid) {
     search.value = ''
@@ -94,7 +99,12 @@ function save() {
     return
   }
   layout.value = draft.value
-  settings.value = choices.value.filter((c) => c.language || c.relation)
+  settings.value = choices.value
+    .map((c) => {
+      const [relation, ...additional] = columnRelations(c)
+      return { ...c, relation, additional }
+    })
+    .filter((c) => c.language || c.relation)
   emit('close')
 }
 </script>
@@ -236,6 +246,37 @@ function save() {
             :columns="draft.order"
             :sample="sample"
           />
+          <div
+            v-for="(link, i) in choice.additional"
+            :key="selected + '-' + i"
+            class="border-t app-border pt-2 space-y-2"
+          >
+            <button class="float-right opacity-65" @click="choice.additional?.splice(i, 1)">
+              Remove
+            </button>
+            <strong>Related resource {{ i + 2 }}</strong>
+            <ColumnRelationEditor
+              :model-value="link"
+              :column="selected"
+              :columns="draft.order"
+              :sample="sample"
+              @update:model-value="
+                (v) => {
+                  if (choice?.additional) {
+                    if (v) choice.additional[i] = v
+                    else choice.additional.splice(i, 1)
+                  }
+                }
+              "
+            />
+          </div>
+          <button
+            v-if="choice.relation"
+            class="text-primary-500 self-start"
+            @click="choice.additional?.push({ ...choice.relation })"
+          >
+            + Add another relation
+          </button>
           <p v-if="!choice.relation" class="opacity-65 leading-relaxed">
             Choose a datasource to open related records or files from each cell.
           </p>

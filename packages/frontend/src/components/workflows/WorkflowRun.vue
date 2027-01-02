@@ -16,6 +16,7 @@ import {
 import type { Bindings } from '../../../../types/sql.mts'
 import { display } from '../analysis/result-data'
 import HighlightedCode from '../agent/HighlightedCode.vue'
+import { stepTarget } from './resource-step'
 import { runSteps } from './execute'
 import { icons, useWorkflows } from './workspace'
 import '../interfaces/interface.css'
@@ -190,7 +191,8 @@ function close() {
           >
         </div>
         <div v-else class="mono text-xs px-3 py-2">
-          {{ blocks[s.kind][0] }} · {{ s.op }} {{ s.query || (s.op ? '' : '/') }}
+          {{ blocks[s.kind][0] }} · {{ s.op }}
+          {{ stepTarget(s, flows.sources) || (s.op ? '' : '/') }}
           <pre v-if="s.payload" class="whitespace-pre-wrap break-all">{{ s.payload }}</pre>
         </div>
         <div

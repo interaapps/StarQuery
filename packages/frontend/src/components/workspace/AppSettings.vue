@@ -424,7 +424,33 @@ const active = computed(() => agent.providers.find((p) => p.id === agent.provide
                 <h2>Execution</h2>
                 <label
                   ><span
-                    >Allow SQL execution and workflow writes<small
+                    >StarQuery datasource API<small
+                      >Redis commands and datasource requests. Suggest asks for each call. Writes
+                      require execution access below.</small
+                    ></span
+                  ><ToggleSwitch v-model="ai.allowApi"
+                /></label>
+                <label
+                  ><span
+                    >Local column relations<small
+                      >Read and configure links for Entity Explorer. Suggest asks before changing
+                      local settings.</small
+                    ></span
+                  ><ToggleSwitch v-model="ai.allowRelations"
+                /></label>
+                <label>
+                  <span
+                    >Allow HTTP requests<small
+                      >Applies to saved endpoints and workflow steps. Suggest asks before sending.
+                      Full access can send automatically. Writes also require the execution setting
+                      below.</small
+                    ></span
+                  >
+                  <ToggleSwitch v-model="ai.allowHttp" />
+                </label>
+                <label
+                  ><span
+                    >Allow SQL execution, API and workflow writes<small
                       >Suggest asks before executing. Full access can run automatically. Both
                       require write permission. Row sharing follows your sample settings.</small
                     ></span

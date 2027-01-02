@@ -114,15 +114,15 @@ export type AgentOutput =
   | { type: 'activity'; name: string }
   | { type: 'query'; sql: string; sourceId?: string }
   | { type: 'result'; title: string; cells: Selection; total?: number }
-  | {
+  | ({
       type: 'approval'
       callId: string
-      sql: string
       sourceId: string
       sourceName: string
       outcome?: string
+      operation?: string
       state: ApprovalState
-    }
+    } & ({ sql: string; http?: never } | { http: string; sql?: never }))
   | (ChartSpec & { type: 'chart'; cells?: Selection; source?: string; total?: number })
 
 export type UsageLimit = { id: string; usedPercent: number; minutes?: number; reset?: number }
@@ -163,7 +163,11 @@ export type ProviderInfo = {
 }
 export type AgentBridge = {
   providers(): Promise<ProviderInfo[]>
-  setup(provider: string, action: SetupAction, preview?: (text: string) => void): Promise<boolean>
+  setup(
+    provider: string,
+    action: SetupAction,
+    preview?: (text: string) => void,
+  ): Promise<boolean | AgentStatus>
   cancelSetup(): Promise<void>
   modelOptions(id: string): Promise<AgentModel | undefined>
   connect(provider: string, choosePath?: boolean | 'auto'): Promise<AgentStatus | null>

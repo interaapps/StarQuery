@@ -1,3 +1,4 @@
+import type { HttpConfig } from '../../../types/http.mts'
 import { reactive } from 'vue'
 import { isAxiosError, type AxiosInstance } from 'axios'
 import type { InterfaceProposal, WorkspaceRequest } from '../../../types/agent.mts'
@@ -9,6 +10,7 @@ import {
 } from '@/components/interfaces/navigation'
 import {
   prepareLayout,
+  checkHttpWidget,
   describeLayout,
   workflowButton,
   workflowLinks,
@@ -34,6 +36,7 @@ export function bindInterfaces(scope: {
   signal: AbortSignal
   valid: () => void
   hasSource: (id: string) => boolean
+  httpSource: (id: string) => { config: HttpConfig; writable: boolean } | undefined
   workflow: (
     id: string,
     columns?: Record<string, string>,
@@ -149,6 +152,8 @@ export function bindInterfaces(scope: {
     }
     if (!changes || (original && !original.editing)) throw new Error('Interface is read-only.')
     const existing = original?.revision ? id : undefined
+    const { layout, preview, removed } = prepareLayout(changes, original?.layout)
+    const widgets = new Map(layout.pages.flatMap((p) => p.widgets).map((w) => [w.id, w]))
     function verify() {
       check()
       if (!existing && !canCreateInterface()) throw new Error('No permission to create interfaces.')
@@ -156,6 +161,7 @@ export function bindInterfaces(scope: {
         for (const w of page.widgets ?? []) {
           if (w.source && !scope.hasSource(w.source))
             throw new Error('Use a readable source ID from list_workspace for ' + w.id)
+          checkHttpWidget(widgets.get(w.id)!, scope.httpSource)
         }
       if (!original) return
       const tab = open().find((t) => t.id === id)
@@ -170,7 +176,6 @@ export function bindInterfaces(scope: {
       return tab?.editor
     }
     verify()
-    const { layout, preview, removed } = prepareLayout(changes, original?.layout)
     const links = workflowLinks(layout, changes)
     const verifyLinks = async () => {
       const revisions = new Map<string, string>()

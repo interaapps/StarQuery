@@ -4,6 +4,7 @@ declare global {
   interface Window {
     starqueryDesktop?: {
       isElectron: boolean
+      onLink?: (listener:(uri:string)=>void)=>()=>void
       updates?: import('../types/updates.mts').UpdateBridge
       agent?: import('../types/agent.mts').AgentBridge
       getConfig: () => Promise<Record<string, unknown>>

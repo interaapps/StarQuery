@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { installOutput } from '../src/agent/install-output.mts'
-import { runSetup, setupPlan } from '../src/agent/setup.mts'
+import { runSetup, setupPlan, signInClaude } from '../src/agent/setup.mts'
+import { claude } from '../src/agent/headless.mts'
 import { clientPaths } from '../src/agent/cli.mts'
 
 const cases = [
@@ -139,6 +140,109 @@ test(
     setTimeout(() => controller.abort(), 100)
     assert.equal(await login, false)
     assert.equal(request.mock.callCount(), 0)
+  },
+)
+
+test(
+  'Claude login and session use the same OS identity, config and executable while status catches up',
+  { skip: process.platform === 'win32', timeout: 10000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'starquery-claude-test-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'Claude Code')
+    t.mock.property(process, 'platform', 'darwin')
+    t.mock.property(process, 'env', {
+      PATH: dir,
+      USER: 'test-user',
+      LOGNAME: 'test-user',
+      SHELL: '/bin/zsh',
+      CLAUDE_CONFIG_DIR: join(dir, 'Claude settings'),
+    })
+    await writeFile(
+      path,
+      `#!/bin/sh
+case "$*" in
+  --version) echo "Claude Code 2.1.1"; exit 0 ;;
+  "auth login")
+    echo login >> "$0.calls"
+    printf '%s' "$USER|$LOGNAME|$SHELL|$CLAUDE_CONFIG_DIR|$HOME|$PATH" > "$0.identity"
+    exit 0 ;;
+  "auth status")
+    [ -f "$0.identity" ] || exit 1
+    [ "$USER" = "test-user" ] && [ -n "$CLAUDE_CONFIG_DIR" ] || exit 1
+    [ "$(cat "$0.identity")" = "$USER|$LOGNAME|$SHELL|$CLAUDE_CONFIG_DIR|$HOME|$PATH" ] || exit 1
+    if [ ! -f "$0.waited" ]; then
+      echo pending > "$0.waited"
+      echo '{"loggedIn":false}'
+      exit 1
+    fi
+    echo '{"loggedIn":true}' ;;
+  *) exit 1 ;;
+esac`,
+      { mode: 0o700 },
+    )
+    const connect = async (target) => {
+      assert.equal(target, path)
+      const session = await claude.connect({ url: 'http://127.0.0.1/mcp', token: 'test' }, target)
+      session.close()
+      return session.status
+    }
+    const { signal } = new AbortController()
+    const status = await signInClaude(path, signal, connect)
+    assert.equal(status.signedIn, true)
+    assert.equal(status.path, path)
+    // A second click after an external login should not launch another browser.
+    assert.equal((await signInClaude(path, signal, connect)).signedIn, true)
+    assert.equal(await readFile(path + '.calls', 'utf8'), 'login\n')
+  },
+)
+
+test(
+  'Claude checks actual status after a nonzero login and stops verification on cancellation',
+  { skip: process.platform === 'win32', timeout: 5000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'starquery-claude-test-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'claude')
+    await writeFile(path, '#!/bin/sh\necho private-code >&2\nexit 1\n', { mode: 0o700 })
+    const controller = new AbortController()
+    let checks = 0
+    const result = await signInClaude(path, controller.signal, async () => ({
+      path,
+      signedIn: ++checks === 2,
+    }))
+    assert.equal(result.signedIn, true)
+    checks = 0
+    const cancelled = await signInClaude(path, controller.signal, async () => {
+      if (++checks === 2) setTimeout(() => controller.abort(), 50)
+      return { path, signedIn: false }
+    })
+    assert.equal(cancelled, false)
+    assert.equal(checks, 2)
+  },
+)
+
+test(
+  'a successful Claude login command alone never marks the provider connected',
+  { skip: process.platform === 'win32', timeout: 10000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'starquery-claude-test-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'claude')
+    await writeFile(path, '#!/bin/sh\necho private-code\nexit 0\n', { mode: 0o700 })
+    let checks = 0
+    await assert.rejects(
+      signInClaude(path, new AbortController().signal, async () => {
+        checks++
+        return { path, signedIn: false }
+      }),
+      (error) => {
+        assert.match(error.message, /still reports signed out.*Terminal instructions/)
+        assert.doesNotMatch(error.message, /private-code/)
+        return true
+      },
+    )
+    assert.equal(checks, 5)
   },
 )
 

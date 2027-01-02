@@ -12,8 +12,8 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { homedir, tmpdir, userInfo } from 'node:os'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { AgentModel } from '../../../types/agent.mts'
 
@@ -38,6 +38,24 @@ export function clientPaths(name: string) {
         ])
       : []),
   ].filter(isAbsolute)
+}
+
+// Claude uses the user's config directory and OS account for credential lookup.
+// Login, status checks and chat must agree, even when launched from Finder.
+export function applyClaudeEnvironment(env: NodeJS.ProcessEnv, executable: string) {
+  env.HOME = env.USERPROFILE = homedir()
+  for (const key of ['USER', 'LOGNAME', 'SHELL', 'USERNAME']) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
+  if (process.env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = resolve(process.env.CLAUDE_CONFIG_DIR)
+  if (process.platform === 'darwin') {
+    env.USER ||= env.LOGNAME || userInfo().username
+    env.LOGNAME ||= env.USER
+  }
+  const system = process.platform === 'darwin' ? ['/usr/bin', '/bin'] : []
+  env.PATH = [...new Set([...system, dirname(executable), ...clientPaths('claude')])].join(
+    delimiter,
+  )
 }
 
 async function directories(root: string, pattern: RegExp) {

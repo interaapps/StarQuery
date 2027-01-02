@@ -7,6 +7,7 @@ import {
   jsonBody,
   textBody,
 } from '../../../../types/flow-blocks.mts'
+import { isRead, requiredInputs, type HttpConfig } from '../../../../types/http.mts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -22,6 +23,7 @@ import {
 import { getErrorMessage } from '@/services/error-message'
 import type { DataSourceRecord } from '@/types/workspace'
 import {
+  checkHttpStep,
   compileFlow,
   blockParameters,
   type Step,
@@ -65,6 +67,25 @@ export function makeStep(kind: Step['kind'], source = '', query = ''): Step {
     ...(kind === 'branch' ? { predicate: { test: 'rows', field: '', value: '' } } : {}),
   }
 }
+export function makeHttpStep(
+  source: DataSourceRecord | undefined,
+  id?: string,
+  values: Record<string, unknown> = {},
+  columns?: Record<string, string>,
+) {
+  const config = source?.type === 'http' ? (source.config as HttpConfig) : undefined
+  const ep = config?.endpoints.find((e) => e.id === id)
+  if (!config || !ep || !source) throw new Error('Choose an HTTP endpoint.')
+  const step = makeStep(isRead(ep.method) ? 'httpRead' : 'httpWrite', source.id, ep.id)
+  step.name = (ep.method + ' ' + ep.name).slice(0, 120)
+  const inputs = { ...values }
+  for (const name of requiredInputs(config, ep)) inputs[name] ??= '{{' + name + '}}'
+  // Explicit row bindings and prompts take precedence over widget and endpoint defaults.
+  for (const name of Object.keys(columns ?? {})) inputs[name] = '{{' + name + '}}'
+  step.payload = JSON.stringify(inputs, null, 2)
+  return step
+}
+
 export const useWorkflows = defineStore('workflows', () => {
   const ws = useWorkspaceStore(),
     auth = useAuthStore()
@@ -96,6 +117,7 @@ export const useWorkflows = defineStore('workflows', () => {
     const record = sources.value.find((source) => source.id === s.source)
     if (!record || !accepts(s.kind, record))
       throw new Error('Choose an accessible datasource for “' + s.name + '”.')
+    if (record.type === 'http') checkHttpStep(s, record.config)
     return record
   }
   function prepare(workflow: Workflow) {

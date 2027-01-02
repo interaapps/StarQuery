@@ -55,11 +55,14 @@ A variable exists for the current run along its connected path. The whole placeh
 | Database | Execute SQL or Cassandra CQL, read a table, browse a resource |
 | Logic | Set a variable, choose a path with If / else |
 | Transform | Filter, sort, limit, select columns, remove duplicates, aggregate into a single `value` |
+| HTTP | **Read endpoint** for GET, HEAD and OPTIONS or **Send request** for POST, PUT, PATCH and DELETE |
 | MongoDB | Find documents by filter or insert a document in `database/collection` |
-| Redis | Get or set a string key |
+| Redis | Get or set a string key. For **Set**, specify a positive **TTL in seconds** to set expiry in the same command. Leave it blank for a persistent key. |
 | Elasticsearch | Search an index or index a document |
 | Convex | Call a query, mutation or action with JSON arguments |
 | S3 / MinIO | List objects, list versions or upload text at an object path |
+
+For an [HTTP datasource](/guide/datasources#http-rest), select an endpoint. **Variables JSON** starts with the required inputs. For example, use <code v-pre>{"customer_id":"{{id}}"}</code> and bind `id` to a previous row. Omit keys to use saved defaults. The endpoint's response path determines the rows available to subsequent blocks. A failed request stops the run. **Read resource** lists endpoint metadata without sending a request.
 
 Transformations operate on the preceding block's rows. Narrow results larger than 100 rows at the source. Blocks that can change data require write access. Review targets and parameters before running.
 

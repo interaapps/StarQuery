@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import EndpointSelect from '@/datasources/http/EndpointSelect.vue'
+import { httpInputs, isRead, type HttpConfig } from '../../../../types/http.mts'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { supportsTableBrowser, supportsDataEditor } from '@/datasources/registry'
 import { canAccess } from '@/services/workspace-actions'
 import { agentPrefs } from '@/services/agent-settings'
@@ -7,7 +9,7 @@ import { useAgentStore } from '@/stores/agent-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { InterfaceTab } from '@/types/tabs'
 import type { SQLTableDetails } from '@/types/sql'
-import { generate, templates, type Layout, type Template } from './model'
+import { generate, make, templates, type Layout, type Template } from './model'
 import { useRuntime, tablePath } from './runtime'
 const props = defineProps<{ seed?: InterfaceTab['seed'] }>()
 const agent = useAgentStore()
@@ -15,12 +17,29 @@ const emit = defineEmits<{ create: [layout: Layout]; agent: [table: string] }>()
 const rt = useRuntime(),
   ws = useWorkspaceStore()
 const available = computed(() =>
-  rt.sources.value.filter((s) => supportsTableBrowser(s.type, ws.serverInfo)),
+  rt.sources.value.filter((s) =>
+    s.type === 'http'
+      ? (s.config as HttpConfig).endpoints.some((ep) => isRead(ep.method))
+      : supportsTableBrowser(s.type, ws.serverInfo),
+  ),
 )
 const source = ref(props.seed?.source || available.value[0]?.id || ''),
   table = ref(props.seed?.table || '')
 const choice = ref<Template>(props.seed ? 'Admin' : 'Blank'),
   tables = ref<string[]>([])
+const http = computed(() => {
+  const s = available.value.find((s) => s.id === source.value)
+  return s?.type === 'http' ? (s.config as HttpConfig) : undefined
+})
+const readEndpoints = computed(() => http.value?.endpoints.filter((ep) => isRead(ep.method)) ?? [])
+const endpoint = computed(() => http.value?.endpoints.find((e) => e.id === table.value))
+const inputs = computed(() =>
+  http.value && endpoint.value ? httpInputs(http.value, endpoint.value) : [],
+)
+const values = ref<Record<string, string>>(Object.create(null))
+watch([source, table], () => (values.value = Object.create(null)))
+const controller = new AbortController()
+onBeforeUnmount(() => controller.abort())
 const busy = ref(false)
 const allowCreate = ref(true),
   allowEdit = ref(true),
@@ -45,6 +64,11 @@ watch(
     if (prev) table.value = ''
     tables.value = []
     if (!id) return
+    if (http.value) {
+      tables.value = readEndpoints.value.map((ep) => ep.id)
+      if (!tables.value.includes(table.value)) table.value = tables.value[0] ?? ''
+      return
+    }
     const abort = new AbortController()
     cleanup(() => abort.abort())
     try {
@@ -66,6 +90,29 @@ async function create() {
   if (!s || !table.value) return
   busy.value = true
   try {
+    if (http.value && endpoint.value) {
+      const httpVariables = Object.fromEntries(
+        Object.entries(values.value).filter(([, v]) => v !== ''),
+      )
+      const binding = { mode: 'resource' as const, source: s.id, table: table.value, httpVariables }
+      const columns: SQLTableDetails['columns'] = []
+      if (['Kanban', 'Calendar', 'Dashboard'].includes(choice.value)) {
+        const sample = await rt.load(make('table', binding), controller.signal)
+        if (controller.signal.aborted) return
+        for (const name of sample.columns)
+          columns.push({
+            name,
+            field: name,
+            type: typeof sample.rows[0]?.[name] === 'number' ? 'double' : undefined,
+          })
+      }
+      const result = generate(choice.value, s.id, table.value, columns, false)
+      result.name = endpoint.value.name.slice(0, 120)
+      for (const w of result.pages[0].widgets)
+        if (w.source) Object.assign(w, binding, { title: result.name })
+      emit('create', result)
+      return
+    }
     const { data } = await rt.client.get<SQLTableDetails>(
       '/api/projects/' + s.projectId + '/sources/' + s.id + tablePath(table.value),
     )
@@ -91,7 +138,7 @@ async function create() {
         <i class="ti ti-layout-dashboard text-primary-500 text-3xl" />
         <div>
           <h2 class="text-xl font-semibold">New interface</h2>
-          <p class="opacity-60">Start from a table or design a page from scratch.</p>
+          <p class="opacity-60">Start from a table, an HTTP endpoint or a blank page.</p>
         </div>
       </div>
       <button
@@ -131,11 +178,27 @@ async function create() {
           </select></label
         >
         <label
-          >Table<select v-model="table" :disabled="busy">
-            <option v-for="t in tables" :key="t">{{ t }}</option>
+          >{{ http ? 'Read endpoint' : 'Table' }}
+          <EndpointSelect v-if="http" v-model="table" :endpoints="readEndpoints" :disabled="busy" aria-label="Read endpoint" />
+          <select v-else v-model="table" :disabled="busy">
+            <option v-for="t in tables" :key="t" :value="t">{{ t }}</option>
           </select></label
         >
       </div>
+      <template v-if="http && choice !== 'Blank'">
+        <small
+          >Creating this interface will load live HTTP data. Input values are saved in the
+          layout.</small
+        >
+        <label v-for="v in inputs" :key="v.name"
+          >{{ v.name }} · {{ v.type }}
+          <input
+            v-model="values[v.name]"
+            :disabled="busy"
+            :placeholder="v.value || (v.optional ? 'Optional' : 'Required')"
+          />
+        </label>
+      </template>
       <div v-if="writable && !['Blank', 'Dashboard'].includes(choice)" class="flex flex-wrap gap-5">
         <label class="if-check"
           ><input type="checkbox" v-model="allowCreate" />Create records</label
@@ -147,7 +210,11 @@ async function create() {
       </div>
       <button
         class="if-btn if-primary mt-3 justify-self-end"
-        :disabled="busy || (choice !== 'Blank' && !table)"
+        :disabled="
+          busy ||
+          (choice !== 'Blank' &&
+            (!table || inputs.some((v) => !v.value && !v.optional && !values[v.name])))
+        "
         @click="create"
       >
         Create interface <i class="ti ti-arrow-right" />

@@ -10,6 +10,7 @@ type TabStripItem = {
   id?: string
   label: string
   icon?: string | null
+  copyLink?: () => void
   pinned?: boolean
   dirty?: boolean
   secondary?: boolean
@@ -112,6 +113,9 @@ const tabMenuItems = computed(() => [
         },
       ]
     : []),
+  ...(selectedTab.value?.copyLink
+    ? [{ label: 'Copy StarQuery link', icon: 'ti ti-link', command: selectedTab.value.copyLink }]
+    : []),
   ...(props.splitEnabled && selectedTabIndex.value !== currentTab.value
     ? [
         {
@@ -191,7 +195,7 @@ function showTabMenu(event: MouseEvent, index: number) {
       draggable ? 'region-drag' : null,
     ]"
   >
-    <div class="flex min-w-max">
+    <div class="flex min-w-max" :class="{ 'min-h-full': workspace }">
       <div
         v-for="(tab, index) of props.tabs"
         :key="tab.id ?? `tab:${index}`"

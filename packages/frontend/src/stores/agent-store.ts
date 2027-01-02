@@ -196,7 +196,7 @@ export const useAgentStore = defineStore('agent', () => {
           sourceId: '',
           sourceName: workspace.currentProject?.name ?? 'Current project',
         },
-        'Enable full access for this chat on all permitted sources in this project? The agent can run SQL, change or delete data, save interface drafts and save or run workflows without further prompts.',
+        'Enable full access for this chat on all permitted sources in this project? The agent can make StarQuery API requests, change local column links, run SQL, change or delete data, save interface drafts and save or run workflows without further prompts.',
       ))
     )
       return
@@ -324,7 +324,11 @@ export const useAgentStore = defineStore('agent', () => {
     if (jobs.get(id) === job && !job.controller.signal.aborted) {
       if (
         [
+          'request_starquery_api',
+          'request_redis',
+          'set_column_relation',
           'request_sql',
+          'request_http',
           'create_interface',
           'update_interface',
           'create_workflow',
@@ -420,6 +424,13 @@ export const useAgentStore = defineStore('agent', () => {
             if (version === generation && setupStep.value === 'install') installLog.value = text
           })
           if (version !== generation) return
+          // A verified Claude login already owns the connected session. Repeating
+          // automatic discovery here could select a different local installation.
+          if (typeof completed === 'object') {
+            tokens.value.clear()
+            status.value = completed
+            return
+          }
           // A renderer hot reload can leave an older desktop process running
           // that still completes setup but never sends preview events.
           if (step === 'install' && !installLog.value)

@@ -1,3 +1,5 @@
+import type { DataSourceRecord } from '../../types/workspace.ts'
+import type { HttpConfig } from '../../../../types/http.mts'
 import type { AxiosInstance } from 'axios'
 import type { Bindings } from '../../../../types/sql.mts'
 import {
@@ -13,6 +15,17 @@ import type {
   ElasticsearchSearchResult,
 } from '../../types/datasources.ts'
 
+export function stepTarget(step: Step, sources: DataSourceRecord[]) {
+  if (step.kind === 'redisSet')
+    return step.query + (step.ttlSeconds ? ' · TTL ' + step.ttlSeconds + ' s' : ' · Persistent')
+  if (step.kind !== 'httpRead' && step.kind !== 'httpWrite') return step.query
+  const config = sources.find((s) => s.id === step.source && s.type === 'http')?.config as
+    | HttpConfig
+    | undefined
+  const ep = config?.endpoints.find((e) => e.id === step.query)
+  return config && ep ? ep.method + ' ' + config.baseUrl + ep.path : step.query
+}
+
 export async function resourceStep(
   client: AxiosInstance,
   url: string,
@@ -27,13 +40,32 @@ export async function resourceStep(
     throw new Error('Empty target in ' + step.name + '.')
   const payload = () => renderBody(step, params)
   const text = () => String(renderValue(step.payload ?? '', params) ?? '')
+  if (k === 'httpRead' || k === 'httpWrite') {
+    const { data } = await client.post(
+      url + '/http/request',
+      {
+        endpointId: path,
+        variables: payload(),
+        write: k === 'httpWrite',
+        limit: batchLimit,
+      },
+      options,
+    )
+    return { rows: data.rows, truncated: data.total > data.rows.length }
+  }
   if (k === 'redisGet' || k === 'redisSet') {
     const quote = (v: string) => {
       if (!v) throw new Error('Redis keys and values cannot be empty.')
       return '"' + v.replace(/["\\]/g, '\\$&') + '"'
     }
     const command =
-      k === 'redisGet' ? 'GET ' + quote(path) : 'SET ' + quote(path) + ' ' + quote(text())
+      k === 'redisGet'
+        ? 'GET ' + quote(path)
+        : 'SET ' +
+          quote(path) +
+          ' ' +
+          quote(text()) +
+          (step.ttlSeconds ? ' EX ' + step.ttlSeconds : '')
     const { data } = await client.post(url + '/redis/query', { command }, options)
     return { rows: [{ key: path, value: data.reply }], affected: k === 'redisSet' ? 1 : undefined }
   }

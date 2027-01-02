@@ -20,7 +20,7 @@ withDefaults(
     emptyMessage: 'No log entries yet.',
     title: 'Logs',
     expandedClass: '',
-    collapsedClass: 'border-t app-border px-3 py-2 flex items-center justify-between',
+    collapsedClass: 'border-t app-border px-3 py-0 flex items-center justify-between',
     panelClass: '',
     expandedStyle: undefined,
   },
@@ -39,6 +39,7 @@ withDefaults(
       >
         <template #actions>
           <Button
+            class="!w-6 !h-6 !p-0"
             icon="ti ti-minus"
             aria-label="Collapse logs"
             size="small"
@@ -53,6 +54,7 @@ withDefaults(
     <div v-else :class="collapsedClass">
       <SectionLabel :text="title" class="opacity-60" />
       <Button
+        class="!w-6 !h-6 !p-0"
         icon="ti ti-plus"
         aria-label="Expand logs"
         size="small"

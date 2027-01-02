@@ -4,7 +4,12 @@ import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 import { sensitive } from '@/services/preferences'
-import { parseSpreadsheet } from '@/services/data-export'
+import {
+  detectPasteFormat,
+  parseSpreadsheet,
+  pasteFormats,
+  type PasteFormat,
+} from '@/services/data-export'
 import type { SQLTableColumn } from '@/types/sql'
 const props = defineProps<{ columns: SQLTableColumn[]; existing: Record<string, unknown>[] }>()
 const emit = defineEmits<{ insert: [values: Record<string, unknown>[]] }>()
@@ -13,6 +18,8 @@ const open = ref(false),
   error = ref('')
 const file = ref<HTMLInputElement>()
 const source = ref('')
+const format = ref<PasteFormat>('TSV')
+const content = ref('')
 const skipDuplicates = ref(false)
 const cells = ref<(string | null | undefined)[][]>([]),
   mapping = ref<string[]>([])
@@ -38,24 +45,32 @@ async function loadFile() {
 }
 function preview(text: string, name = '') {
   source.value = name
+  content.value = text.replace(/^\uFEFF/, '')
+  parseContent(detectPasteFormat(content.value, name))
+}
+function parseContent(selected: PasteFormat) {
+  format.value = selected
+  const text = content.value
+  const json = selected === 'JSON'
   skipDuplicates.value = false
   error.value = ''
   cells.value = []
   open.value = true
   try {
-    if (/\.json$/i.test(name)) {
-      const arr = JSON.parse(text, (_key, value) => {
+    if (text.length > 5_000_000) throw new Error('Paste up to 5 MB at a time.')
+    if (json) {
+      const data = JSON.parse(text, (_key, value) => {
         if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value))
           throw new Error('Use quoted strings for large integer IDs to preserve precision.')
         return value
       })
+      const arr = Array.isArray(data) ? data : [data]
       if (
-        !Array.isArray(arr) ||
         !arr.length ||
         arr.length > 10000 ||
         arr.some((r) => !r || typeof r !== 'object' || Array.isArray(r))
       )
-        throw new Error('Expected an array of 1–10,000 JSON objects.')
+        throw new Error('Expected a JSON object or an array of 1–10,000 objects.')
       const fields = [...new Set(arr.flatMap((r) => Object.keys(r)))]
       if (!fields.length || fields.length > 500 || fields.length * arr.length > 500000)
         throw new Error('Too many fields or empty objects.')
@@ -76,14 +91,14 @@ function preview(text: string, name = '') {
     } else
       cells.value = parseSpreadsheet(
         text,
-        !name || /\.tsv$/i.test(name) ? '\t' : /^[^,\r\n]*;/.test(text) ? ';' : ',',
+        selected === 'TSV' ? '\t' : selected === 'CSV (semicolon)' ? ';' : ',',
       )
     const first = cells.value[0]
     const named = first.map(
       (v) =>
         editable.value.find((c) => c.field.toLowerCase() === (v ?? '').trim().toLowerCase())?.field,
     )
-    header.value = /\.json$/i.test(name) || (name ? named.some(Boolean) : named.every(Boolean))
+    header.value = json || (source.value ? named.some(Boolean) : named.every(Boolean))
     const targets = editable.value.filter(
       (c) => !c.autoIncrement || first.length === editable.value.length,
     )
@@ -112,7 +127,7 @@ function insert() {
           let value: unknown = v
           const invalid = () =>
             new Error('Invalid ' + type + ' in row ' + (index + 1) + ', ' + field)
-          if (v === '' && column.nullable && !/\.json$/i.test(source.value)) value = null
+          if (v === '' && column.nullable && format.value !== 'JSON') value = null
           else if (/bool|tinyint\(1\)/i.test(type)) {
             if (!/^(true|false|1|0|yes|no)$/i.test(v)) throw invalid()
             value = /^(true|1|yes)$/i.test(v)
@@ -156,14 +171,25 @@ defineExpose({ preview, choose: () => file.value?.click() })
   <input hidden ref="file" type="file" accept=".csv,.tsv,.json" @change="loadFile" />
   <Dialog
     modal
-    :header="source ? 'Import · ' + source : 'Paste from Excel'"
+    :header="source ? 'Import · ' + source : 'Smart Clipboard'"
+    @after-hide="content = ''"
     v-model:visible="open"
     class="max-w-[92vw] w-[48rem]"
   >
+    <div class="flex items-center gap-2 text-sm mb-3">
+      Format
+      <Select
+        size="small"
+        aria-label="Input format"
+        :model-value="format"
+        :options="[...pasteFormats]"
+        @update:model-value="parseContent"
+      />
+    </div>
     <div v-if="cells.length" class="text-sm space-y-3">
       <label class="flex items-center gap-2"
-        ><input type="checkbox" v-model="header" :disabled="/\.json$/i.test(source)" /> First row
-        contains headers</label
+        ><input type="checkbox" v-model="header" :disabled="format === 'JSON'" /> First row contains
+        headers</label
       >
       <label v-if="columns.some((c) => c.primaryKey)" class="flex items-center gap-2"
         ><input type="checkbox" v-model="skipDuplicates" /> Skip duplicate keys in file and loaded

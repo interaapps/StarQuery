@@ -12,7 +12,7 @@ import {
 import type { AuthenticatedRequest } from '../auth/request.ts'
 import { getDataSourceDefinition } from '../datasources/registry.ts'
 import type { WorkflowRow } from '../meta/repositories/workflows.ts'
-import { compileFlow, type Step, type Workflow, type Summary } from '../../../types/workflows.mts'
+import { checkHttpStep, compileFlow, type Step, type Workflow, type Summary } from '../../../types/workflows.mts'
 import { requireProject } from './sources/shared.ts'
 
 // Project definitions only. Each execution uses the ordinary authenticated
@@ -67,6 +67,7 @@ export function registerWorkflowRoutes(
             : !capabilities.resourceBrowser
       )
         throw new Error('The datasource does not support this step.')
+      if (source.type === 'http') checkHttpStep(s, source.config)
       return source.type
     }
     if (read) {

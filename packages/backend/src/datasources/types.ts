@@ -1,3 +1,4 @@
+import type { HttpConfig } from '../../../types/http.mts'
 import type { SshTunnelConfig, TlsConfig } from './shared/transport.ts'
 
 export type DataSourceType =
@@ -45,7 +46,7 @@ export type DataSourceDefinition = {
 };
 
 export type DataSourceConfig =
-  | import('../../../types/http.mts').HttpConfig
+  | HttpConfig
   | {
       host: string;
       port: number;
